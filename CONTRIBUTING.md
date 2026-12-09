@@ -23,7 +23,7 @@ npm run build      # type-check + production build
 npm run test:unit
 ```
 
-CI also fails if `main.js` goes over 150 KiB.
+CI also fails if `main.js` goes over 200 KiB.
 
 `npm test` runs the unit tests and real snippets in every language installed on your machine. Languages that aren't installed are skipped. Run it if you change how code runs (`src/run/`, `src/languages.ts`).
 
