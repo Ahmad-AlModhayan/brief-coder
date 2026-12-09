@@ -32,6 +32,7 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 	const server = await o.registry.php(site, o.lang, o.settings);
 	const hide = [`${site.root}\\`, `${site.root}/`, `${site.root.replace(/\\/g, "/")}/`];
 	site.log = (text) => session.write("err", cutPaths(text, hide));
+	site.info = (text) => session.write("info", text);
 	let last = emptyRequest(o.path);
 	const jar = o.freshSession ? new Map<string, string>() : undefined;
 	/** The request on its way, so Stop can end it. */

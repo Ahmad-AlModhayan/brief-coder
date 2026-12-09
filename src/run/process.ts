@@ -345,6 +345,10 @@ export interface ProcessRunOptions {
 	closeStdin?: boolean;
 	/** Stop was pressed before anything started: nothing gets spawned. */
 	isCancelled?: () => boolean;
+	/** Words that go between the interpreter and the script (`-d auto_prepend_file=…` for PHP). */
+	preArgs?: string[];
+	/** Variables added to the program's environment. */
+	env?: NodeJS.ProcessEnv;
 	sink: RunSink;
 	onCommand?: (display: string) => void;
 }
@@ -403,7 +407,7 @@ export async function startProcessRun(o: ProcessRunOptions): Promise<RunHandle> 
 		const names: Record<string, string> = { win32: "Windows", darwin: "macOS", linux: "Linux" };
 		throw new Error(`${lang.name} only runs on ${recipe.platforms.map((p) => names[p]).join(" / ")}.`);
 	}
-	const env = await runEnv();
+	const env = o.env ? { ...(await runEnv()), ...o.env } : await runEnv();
 	const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "brief-coder-"));
 	let file = o.filePath;
 	if (!file) {
@@ -497,7 +501,7 @@ export async function startProcessRun(o: ProcessRunOptions): Promise<RunHandle> 
 			const cmd = resolveCommand(tried, env);
 			if (!cmd) return { code: null, error: notFoundMessage(lang, tried) };
 			o.onCommand?.(cmd.display);
-			const args = [...cmd.pre, ...expandArgs(recipe.args, vars)];
+			const args = [...cmd.pre, ...(o.preArgs ?? []), ...expandArgs(recipe.args, vars)];
 			const stdinText = recipe.sourceViaStdin ? await fs.promises.readFile(file, "utf8") : undefined;
 			const exit = await runOne(cmd.exe, args, stdinText);
 			if (!stopped && exit.code !== 0) {

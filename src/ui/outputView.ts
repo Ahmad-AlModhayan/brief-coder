@@ -267,7 +267,7 @@ export class OutputView {
 		// Only the current page speaks: a page on its way out sends no output and follows no links.
 		const frame: PageFrame = (this.frame = new PageFrame({
 			wrap,
-			title: control ? t("PHP page") : t("HTML preview"),
+			title: control ? (control.label ?? t("PHP page")) : t("HTML preview"),
 			html,
 			scripts: true,
 			// A PHP page's links and forms go to the note's server, and its relative files load from there.
