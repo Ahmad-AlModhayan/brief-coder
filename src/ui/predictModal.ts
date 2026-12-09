@@ -1,8 +1,9 @@
 import { App, Modal, Setting } from "obsidian";
 import { t } from "../i18n";
+import { rendersPage } from "../languages";
 import type { BlockTarget } from "../main";
 import type { PredictDiff, PredictRun } from "../predict/compare";
-import { runPredict } from "../predict/flow";
+import { PredictClosed, runPredict } from "../predict/flow";
 import { PredictScore, PredictWalk, StoredScore, scorePercent } from "../predict/walk";
 
 export interface PredictOptions {
@@ -14,23 +15,24 @@ export interface PredictOptions {
 	lastScore?: StoredScore;
 	/** Called with the final score of a walk. */
 	onFinished?: (score: PredictScore) => void;
+	/** Hides (true) or shows (false) a block's earlier output in the note: hidden until the block is answered, shown again when the dialog closes. */
+	conceal?: (target: BlockTarget, hidden: boolean) => void;
 	/** Stops anything still running when the dialog closes. */
 	onClose?: () => void;
 }
 
 /** "Predict" for one block and "Predict all in this note": type the output you expect, run, see the diff. Writes nothing to the note. */
 export class PredictModal extends Modal {
-	private walk: PredictWalk;
-	private byId = new Map<string, BlockTarget>();
+	private walk: PredictWalk<BlockTarget>;
 	private busy = false;
+	private closed = false;
 	private finishedReported = false;
 	private ignoreWhitespace = true;
 	private sourceMode = false;
 
 	constructor(app: App, private o: PredictOptions) {
 		super(app);
-		o.targets.forEach((x, i) => this.byId.set(String(i), x));
-		this.walk = new PredictWalk(o.targets.map((_, i) => String(i)));
+		this.walk = new PredictWalk(o.targets);
 	}
 
 	onOpen(): void {
@@ -39,7 +41,10 @@ export class PredictModal extends Modal {
 	}
 
 	onClose(): void {
+		// Any run still going is stopped, and a result that arrives after this is dropped (see submit).
+		this.closed = true;
 		this.o.onClose?.();
+		this.syncOutputs(true);
 		this.reportFinished();
 		this.contentEl.empty();
 	}
@@ -51,10 +56,16 @@ export class PredictModal extends Modal {
 		this.o.onFinished?.(this.walk.score());
 	}
 
+	/** A block's earlier output in the note stays hidden until the block is answered or skipped. */
+	private syncOutputs(showAll = false): void {
+		for (const x of this.o.targets) this.o.conceal?.(x, !showAll && !this.walk.revealed(x));
+	}
+
 	private renderQuestion(): void {
+		this.syncOutputs();
 		const cur = this.walk.current;
 		if (!cur) return this.renderScore();
-		const target = this.byId.get(cur.id)!;
+		const target = cur.id;
 		const root = this.contentEl;
 		root.empty();
 		this.titleEl.setText(this.o.all ? t("Predict {n} of {total}", { n: cur.position, total: this.walk.total }) : t("Predict the output"));
@@ -67,7 +78,7 @@ export class PredictModal extends Modal {
 			attr: { rows: "5", placeholder: t("Type the output you expect, line by line"), "aria-label": t("What will it print?"), spellcheck: "false", dir: "auto" },
 		});
 		new Setting(root).setName(t("Ignore whitespace differences")).addToggle((tg) => tg.setValue(this.ignoreWhitespace).onChange((v) => (this.ignoreWhitespace = v)));
-		if (/^html?$/i.test(target.fence)) {
+		if (rendersPage(target.fence)) {
 			new Setting(root).setName(t("Compare the raw HTML source")).addToggle((tg) => tg.setValue(this.sourceMode).onChange((v) => (this.sourceMode = v)));
 		}
 		const status = root.createDiv({ cls: "coder-predict-status", attr: { role: "status", "aria-live": "polite" } });
@@ -100,9 +111,11 @@ export class PredictModal extends Modal {
 					box.value,
 					{ ignoreWhitespace: this.ignoreWhitespace, mode: this.sourceMode ? "source" : "text" },
 					() => this.o.run(target),
+					() => !this.closed,
 				);
-				this.renderResult(target, box.value, result.diff);
-			} catch {
+				this.renderResult(box.value, result.diff);
+			} catch (e) {
+				if (this.closed || e instanceof PredictClosed) return;
 				status.setText(t("Couldn't run this block."));
 				if (go) go.disabled = false;
 				if (skip) skip.disabled = false;
@@ -113,10 +126,12 @@ export class PredictModal extends Modal {
 		window.setTimeout(() => box.focus(), 0);
 	}
 
-	private renderResult(target: BlockTarget, guess: string, diff: PredictDiff): void {
+	private renderResult(guess: string, diff: PredictDiff): void {
+		this.syncOutputs();
 		const root = this.contentEl;
 		root.empty();
-		const pos = this.o.all ? this.walk.score().correct + this.walk.score().wrong + this.walk.score().skipped : 1;
+		const score = this.walk.score();
+		const pos = score.correct + score.wrong + score.skipped;
 		this.titleEl.setText(this.o.all ? t("Predict {n} of {total}", { n: pos, total: this.walk.total }) : t("Predict the output"));
 		root.createEl("p", {
 			cls: `coder-predict-verdict ${diff.match ? "is-right" : "is-wrong"}`,
@@ -133,7 +148,6 @@ export class PredictModal extends Modal {
 			el.createSpan({ cls: "coder-predict-line", text: row.text === "" ? " " : row.text });
 		}
 		if (guess.trim() === "" && diff.rows.length) root.createEl("p", { cls: "coder-predict-hint", text: t("You left the box empty.") });
-		void target;
 		new Setting(root).addButton((b) =>
 			b
 				.setButtonText(this.o.all && !this.walk.finished ? t("Next") : this.o.all ? t("See score") : t("Close"))

@@ -221,7 +221,8 @@ const AR: Record<string, string> = {
 	"Nothing was answered.": "لم تُجب عن شيء.",
 	"{n} skipped": "تُخطّيت {n}",
 	"Nothing was written to the note.": "لم يُكتب شيء في الملاحظة.",
-	"Last score for this note: {correct} of {answered} right ({percent}%)": "آخر نتيجة لهذه الملاحظة: {correct} من {answered} صحيحة ({percent}%)",
+	"Last score for this note: {correct} of {answered} right ({percent}%)":
+		"آخر نتيجة لهذه الملاحظة: {correct} من {answered} صحيحة ({percent}%)",
 	"Last time you skipped every block.": "في المرة السابقة تخطّيت كل الكتل.",
 };
 

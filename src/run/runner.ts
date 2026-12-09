@@ -19,6 +19,8 @@ export interface StartRunOptions {
 	isBlock: boolean;
 	/** Running in the Electron desktop app (child processes available). */
 	desktop: boolean;
+	/** The run has no input box (Predict): the program's stdin is closed at once, so a read ends instead of waiting. */
+	closeStdin?: boolean;
 }
 
 /** Whether Coder can run this language on this device at all (controls the Run button). */
@@ -68,6 +70,7 @@ export async function startRun(o: StartRunOptions): Promise<void> {
 				filePath: o.filePath,
 				cwd: o.cwd,
 				cacheKey: session.key,
+				closeStdin: o.closeStdin,
 				sink: session,
 				isCancelled: () => session.cancelled,
 				onCommand: (c) => (session.command = c),

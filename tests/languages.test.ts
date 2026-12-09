@@ -16,6 +16,7 @@ import {
 	prepareJava,
 	preparePhp,
 	prepareRust,
+	rendersPage,
 } from "../src/languages";
 import { parseExtensionList } from "../src/settings";
 
@@ -129,5 +130,16 @@ describe("snippet helpers", () => {
 	it("Batch gets UTF-8 output and Windows line endings", () => {
 		assert.equal(prepareBatch("echo hi\necho there"), "@chcp 65001 >nul\r\necho hi\r\necho there");
 		assert.equal(prepareBatch("@chcp 1256\necho x"), "@chcp 1256\r\necho x");
+	});
+});
+
+describe("languages that render a page", () => {
+	it("HTML does, whichever way the fence spells it, and a language that prints text does not", () => {
+		for (const fence of ["html", "HTM", "htm"]) assert.equal(rendersPage(fence), true, fence);
+		for (const fence of ["python", "php", "js", "sql", "nonsense", ""]) assert.equal(rendersPage(fence), false, fence);
+	});
+	it("is a flag on the language, so another language only has to set it", () => {
+		assert.equal(languageById("html")?.rendersPage, true);
+		assert.deepEqual(LANGUAGES.filter((l) => l.rendersPage).map((l) => l.id), ["html"]);
 	});
 });

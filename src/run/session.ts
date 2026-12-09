@@ -39,6 +39,8 @@ export class RunSession implements RunSink {
 	stoppedByUser = false;
 	/** Last time something showed this session or it finished a run (for pruning). */
 	lastSeen = Date.now();
+	/** True while the output stays out of sight (Predict hides a block's earlier output until it is answered). */
+	concealed = false;
 
 	private listeners = new Set<() => void>();
 	private frame = 0;
@@ -111,6 +113,13 @@ export class RunSession implements RunSink {
 		this.handle?.stop();
 	}
 
+	/** Hides or shows the output panel, without touching the output itself. */
+	conceal(hidden: boolean): void {
+		if (this.concealed === hidden) return;
+		this.concealed = hidden;
+		this.notifyNow();
+	}
+
 	clear(): void {
 		if (this.running) return;
 		this.buffer.clear();
@@ -151,6 +160,8 @@ const IDLE_MS = 10 * 60 * 1000;
 export class SessionStore {
 	private sessions = new Map<string, RunSession>();
 	private lastPrune = Date.now();
+	/** Runs for work no note shows, such as Predict. Not in `sessions`, so nothing lists or prunes them. */
+	private privateRuns = new Set<RunSession>();
 	/** Bumped by stopAll(), so "Run all" loops know to stop starting new blocks. */
 	stopGeneration = 0;
 
@@ -192,9 +203,29 @@ export class SessionStore {
 		}
 	}
 
+	/**
+	 * Runs `work` with a session no note shows, for a run that isn't the note's own (Predict). It is
+	 * never listed, pruned or cleared with the note, and stopAll() and stopPrivate() reach it while it runs.
+	 */
+	async runPrivate<T>(key: string, work: (session: RunSession) => Promise<T>): Promise<T> {
+		const s = new RunSession(key, this.maxChars());
+		this.privateRuns.add(s);
+		try {
+			return await work(s);
+		} finally {
+			this.privateRuns.delete(s);
+		}
+	}
+
+	/** Stops the private runs only (Predict's dialog was closed). */
+	stopPrivate(): void {
+		for (const s of Array.from(this.privateRuns)) s.stop();
+	}
+
 	stopAll(): void {
 		this.stopGeneration++;
 		for (const s of this.sessions.values()) s.stop();
+		this.stopPrivate();
 	}
 
 	/**

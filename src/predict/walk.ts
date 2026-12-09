@@ -25,8 +25,8 @@ export function scorePercent(s: PredictScore): number | null {
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
 
 /** Reads the saved scores from plugin data, keeping only well-formed entries. */
-export function readScoreStore(raw: unknown): Record<string, StoredScore> {
-	const out: Record<string, StoredScore> = {};
+export function readScoreStore(raw: unknown): ScoreStore {
+	const out: ScoreStore = {};
 	if (!raw || typeof raw !== "object") return out;
 	for (const [path, v] of Object.entries(raw as Record<string, unknown>)) {
 		const e = v as Partial<StoredScore> | null;
@@ -37,14 +37,34 @@ export function readScoreStore(raw: unknown): Record<string, StoredScore> {
 	return out;
 }
 
+export type ScoreStore = Record<string, StoredScore>;
+
+const owned = (store: ScoreStore, path: string) => Object.prototype.hasOwnProperty.call(store, path);
+
+/** The store after a note was deleted: its score goes. The same object when it had none. */
+export function dropScore(store: ScoreStore, path: string): ScoreStore {
+	if (!owned(store, path)) return store;
+	const next = { ...store };
+	delete next[path];
+	return next;
+}
+
+/** The store after a note was renamed or moved: its score follows. The same object when it had none. */
+export function moveScore(store: ScoreStore, from: string, to: string): ScoreStore {
+	if (!owned(store, from)) return store;
+	const next = dropScore(store, from);
+	next[to] = store[from];
+	return next;
+}
+
 type Outcome = "right" | "wrong" | "skipped";
 
 /** Which block is up, which are answered or skipped, and whether their outputs may show. */
-export class PredictWalk {
-	private outcomes = new Map<string, Outcome>();
+export class PredictWalk<T = string> {
+	private outcomes = new Map<T, Outcome>();
 	private index = 0;
 
-	constructor(private ids: readonly string[]) {}
+	constructor(private ids: readonly T[]) {}
 
 	get total(): number {
 		return this.ids.length;
@@ -55,12 +75,12 @@ export class PredictWalk {
 	}
 
 	/** The block waiting for a guess, or null at the end. */
-	get current(): { id: string; position: number } | null {
+	get current(): { id: T; position: number } | null {
 		return this.finished ? null : { id: this.ids[this.index], position: this.index + 1 };
 	}
 
 	/** A block's output shows only once it has been answered or skipped. */
-	revealed(id: string): boolean {
+	revealed(id: T): boolean {
 		return this.outcomes.has(id);
 	}
 

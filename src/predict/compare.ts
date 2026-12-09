@@ -33,13 +33,26 @@ export interface PredictDiff {
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
-/** The page's visible text: no tags, styles or scripts; block-level tags end a line. */
+/** Tags that end a line, as a reader sees it. Other tags run on, like inline text. */
+const BREAK_TAG = new RegExp(
+	"</?(?:p|div|h[1-6]|li|ul|ol|dt|dd|hr|br|pre|form|label|button|option|select|body|table|thead|tbody|tfoot|tr|nav|main|aside|section|article|header|footer)\\b[^>]*>",
+	"gi",
+);
+/** Stands in for the tags around a table cell (and the space beside them) until a row's cells are joined by one space. */
+const CELL = "\u0001";
+
+/**
+ * The page's visible text: no tags; the head, title, styles and scripts leave nothing behind;
+ * block-level tags end a line, and the cells of a row are joined by a single space.
+ */
 function htmlToText(html: string): string {
 	return html
-		.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, "")
+		.replace(/<(script|style|head|title)\b[\s\S]*?<\/\1\s*>/gi, "")
 		.replace(/<!--[\s\S]*?-->/g, "")
-		.replace(/<\/?(?:p|div|h[1-6]|li|ul|ol|tr|table|br|title|section|article|header|footer|pre|form|label|button|option|select|body)\b[^>]*>/gi, "\n")
+		.replace(/\s*<\/?(?:td|th)\b[^>]*>\s*/gi, CELL)
+		.replace(BREAK_TAG, "\n")
 		.replace(/<[^>]+>/g, "")
+		.replace(/\u0001+/g, " ")
 		.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
 			if (e[0] === "#") {
 				const n = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
@@ -58,14 +71,6 @@ export function comparableText(run: PredictRun, mode: CompareMode): string {
 	if (mode === "source") return run.html;
 	// Layout whitespace in a page isn't text a reader sees: one trimmed line per block of text.
 	return htmlToText(run.html).split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
-}
-
-/** Line endings made equal and trailing blank lines dropped; "tolerant" also trims and squeezes whitespace. */
-export function normaliseText(text: string, tolerant: boolean): string {
-	let lines = text.replace(/\r\n?/g, "\n").split("\n");
-	if (tolerant) lines = lines.map((l) => l.trim().replace(/[ \t]+/g, " ")).filter((l) => l !== "");
-	while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
-	return lines.join("\n");
 }
 
 /** Lines the user sees (original text), paired with the key they are compared by. */

@@ -217,7 +217,19 @@ describe("process runner behaviour", () => {
 		assert.match(session.buffer.toString(), /Name\? Hello, Ahmad\n$/);
 	});
 
-	it("Stop kills the program and everything it started", { timeout: 30_000 }, async () => {
+	it("a run with no input box (Predict) gives the program an empty stdin, so input() ends instead of waiting", { timeout: 30_000 }, async (t) => {
+		if (!(await available("python"))) return t.skip("no Python");
+		const lang = languageById("python")!;
+		const session = new RunSession("no-input", 10_000);
+		const t0 = Date.now();
+		await startRun({ session, lang, code: 'try:\n    input()\nexcept EOFError:\n    print("no input")', settings: settings(), desktop: true, isBlock: true, closeStdin: true });
+		assert.equal(session.status, "done");
+		assert.match(session.buffer.toString(), /^no input\r?\n$/);
+		assert.equal(session.handle, null);
+		assert.ok(Date.now() - t0 < 20_000);
+	});
+
+	it("Stop kills the program and everything it started",{ timeout: 30_000 }, async () => {
 		const lang = languageById("shell")!;
 		const session = new RunSession("stop", 10_000);
 		const marker = `coder-test-${process.pid}-${Date.now()}`;

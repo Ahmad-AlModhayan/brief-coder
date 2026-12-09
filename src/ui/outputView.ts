@@ -104,7 +104,7 @@ export class OutputView {
 			this.parts = this.build();
 		}
 		const p = this.parts;
-		p.el.toggleClass("is-hidden", !s.hasContent);
+		p.el.toggleClass("is-hidden", !s.hasContent || s.concealed);
 		p.el.toggleClass("is-running", s.running);
 		p.el.toggleClass("is-failed", s.status === "failed");
 		this.renderStatus(p);

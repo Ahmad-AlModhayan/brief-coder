@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { runPredict } from "../src/predict/flow";
+import { PredictClosed, predictRunOf, runPredict } from "../src/predict/flow";
+import { RunSession } from "../src/run/session";
 import { PredictWalk } from "../src/predict/walk";
 
 /** A block flow without Obsidian: the walk, the guesses and a fake runner standing in for the plugin. */
@@ -44,5 +45,69 @@ describe("Predict block flow", () => {
 		const w = new PredictWalk(["b1"]);
 		await assert.rejects(runPredict(w, "x", { ignoreWhitespace: false, mode: "text" }, async () => null), /did not run/);
 		assert.equal(w.current?.id, "b1");
+	});
+});
+
+describe("Predict when the dialog closes during a run", () => {
+	it("a result that arrives after Close is not answered, so the walk and its score stay as they were", async () => {
+		const w = new PredictWalk(["b1", "b2"]);
+		let open = true;
+		await assert.rejects(
+			runPredict(
+				w,
+				"1",
+				{ ignoreWhitespace: false, mode: "text" },
+				async () => {
+					open = false; // Close pressed while the program ran
+					return { text: "1\n", html: null };
+				},
+				() => open,
+			),
+			PredictClosed,
+		);
+		assert.equal(w.current?.id, "b1");
+		assert.deepEqual(w.score(), { correct: 0, wrong: 0, skipped: 0, total: 2 });
+	});
+
+	it("a run that could not start leaves the block unanswered and the score without a wrong answer", async () => {
+		const w = new PredictWalk(["b1", "b2"]);
+		await assert.rejects(runPredict(w, "x", { ignoreWhitespace: false, mode: "text" }, async () => null), /did not run/);
+		assert.deepEqual(w.score(), { correct: 0, wrong: 0, skipped: 0, total: 2 });
+	});
+});
+
+describe("predictRunOf: what a finished session gives Predict", () => {
+	type Exit = { code: number | null; error?: string; signal?: string };
+	const session = (how: "done" | "stopped" | "running", exit: Exit, text = "", html: string | null = null) => {
+		const s = new RunSession("t", 10_000);
+		s.begin("x");
+		if (text) s.write("out", text);
+		s.html = html;
+		if (how === "done") s.finish(exit);
+		else if (how === "stopped") s.finish({ code: null, signal: "SIGTERM" }, true);
+		return s;
+	};
+
+	it("a program that ran gives its text, and a page its HTML", () => {
+		assert.deepEqual(predictRunOf(session("done", { code: 0 }, "hi\n")), { text: "hi\n", html: null });
+		assert.deepEqual(predictRunOf(session("done", { code: 0 }, "", "<p>x</p>")), { text: "", html: "<p>x</p>" });
+	});
+
+	it("a program that exited with an error still gives what it printed, because that is its output", () => {
+		const s = session("done", { code: 1 }, "Traceback\n");
+		assert.equal(s.status, "failed");
+		assert.deepEqual(predictRunOf(s), { text: "Traceback\n", html: null });
+	});
+
+	it("a program that could not start (tool missing, runner failed) is not a run", () => {
+		const s = session("done", { code: null, error: "python isn't installed" });
+		assert.equal(s.status, "failed");
+		assert.equal(predictRunOf(s), null);
+	});
+
+	it("a stopped run, and one that has not finished, are not runs", () => {
+		assert.equal(predictRunOf(session("stopped", { code: null }, "partial\n")), null);
+		assert.equal(predictRunOf(session("running", { code: null }, "partial\n")), null);
+		assert.equal(predictRunOf(new RunSession("idle", 100)), null);
 	});
 });
