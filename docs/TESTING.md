@@ -94,6 +94,13 @@ page frame). These checks are for the next release run inside Obsidian; they hav
 | Request panel in a popout window | Builds and sends |
 | **Predict** on a PHP page and on a DOM JavaScript block | The page's text (and Source for PHP) is compared; the note's panels are untouched |
 | Note outside trusted folders, PHP block with other `file=` blocks | The dialog lists the other files |
+| **Trace** on a Python block with nested loops, in Reading view and in Live Preview | Counts beside each line, aligned with it; `for i in range(3):` shows 4; **×** removes them |
+| **Trace** on a JavaScript block with `n="1,10,100"` | Three columns side by side; three `── n = … ──` sections in the output |
+| **Trace** on a C fragment with `call="sum_to(n)" n="1,10"` (Mac or Linux, gcc or clang) | Return values printed, loop line shows 1 and 10 |
+| **Trace** with `call="f(1); evil()"` | A notice refuses the call; nothing runs |
+| **Trace** in a note outside trusted folders, block with `call=` and `n=` | The dialog shows the code, then `call:` and `n =` lines |
+| **Trace** in an Arabic (RTL) vault | Counts read left to right, beside the code's lines |
+| Edit a line of a traced block in Live Preview | The counts go (they belonged to the old code) |
 
 ## 4. Not verified
 

@@ -3,7 +3,9 @@ import { Decoration, DecorationSet, EditorView, WidgetType } from "@codemirror/v
 import { editorInfoField } from "obsidian";
 import type CoderPlugin from "../main";
 import { isDecoratedFence } from "../languages";
+import { gutterCells } from "../trace/trace";
 import { BlockSpan, scanBlocks, trackEdit } from "./liveBlocks";
+import { TraceCountWidget } from "./traceGutter";
 
 /** Dispatched when settings change so editors rebuild their decorations. */
 export const refreshEffect = StateEffect.define<null>();
@@ -52,6 +54,8 @@ interface FieldValue {
 	/** Where every fenced block is (opening fence to closing fence). */
 	spans: BlockSpan[];
 	path: string;
+	/** Some block shows Trace counts: editing a block then redraws, so stale counts go. */
+	traced: boolean;
 }
 
 const FENCE_START = Decoration.line({ class: "coder-hide-copy" });
@@ -66,16 +70,25 @@ function notePath(state: EditorState): string {
 
 function build(plugin: CoderPlugin, state: EditorState): FieldValue {
 	const path = notePath(state);
-	if (!plugin.settings.showRunBar) return { deco: Decoration.none, spans: [], path };
+	if (!plugin.settings.showRunBar) return { deco: Decoration.none, spans: [], path, traced: false };
 	const { spans, blocks, keys } = scanBlocks(state.doc, path);
 	const builder = new RangeSetBuilder<Decoration>();
+	let traced = false;
 	blocks.forEach((b, i) => {
 		if (!b.closed || !isDecoratedFence(b.lang)) return;
 		// Marks the opening line so CSS can hide Obsidian's own copy flair on blocks that have the bar.
 		if (plugin.settings.hideNativeCopy) builder.add(spans[i].from, spans[i].from, FENCE_START);
+		const trace = plugin.store.peek(keys[i])?.trace;
+		if (trace) {
+			traced = true;
+			gutterCells(trace.columns, b.endLine - b.startLine - 1).forEach((text, k) => {
+				const from = state.doc.line(b.startLine + 2 + k).from;
+				builder.add(from, from, Decoration.widget({ widget: new TraceCountWidget(text), side: -1 }));
+			});
+		}
 		builder.add(spans[i].to, spans[i].to, barWidget(plugin, keys[i], path, spans[i], b.code));
 	});
-	return { deco: builder.finish(), spans, path };
+	return { deco: builder.finish(), spans, path, traced };
 }
 
 /**
@@ -88,6 +101,7 @@ function update(plugin: CoderPlugin, value: FieldValue, state: EditorState, chan
 	if (!next) return build(plugin, state);
 	let deco = value.deco.map(changes);
 	const edited = next.edited;
+	if (edited && value.traced) return build(plugin, state);
 	if (edited && isDecoratedFence(next.spans[edited.index].meta.lang)) {
 		// The edited block's bar gets the new code, and with it the block's new key.
 		const s = next.spans[edited.index];
@@ -98,7 +112,7 @@ function update(plugin: CoderPlugin, value: FieldValue, state: EditorState, chan
 			add: [barWidget(plugin, `${s.meta.base}|0`, path, s, edited.code).range(s.to)],
 		});
 	}
-	return { deco, spans: next.spans, path };
+	return { deco, spans: next.spans, path, traced: value.traced };
 }
 
 /** Live Preview / source mode: a block widget with the Coder bar after each code block. */

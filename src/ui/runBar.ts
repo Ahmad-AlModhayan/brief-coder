@@ -17,6 +17,8 @@ export interface RunBarOptions {
 	onClear: () => void;
 	/** Opens Predict for this block (runnable blocks only). */
 	onPredict?: () => void;
+	/** Runs the block with per-line counts (Python, JavaScript and C on desktop). */
+	onTrace?: () => void;
 	/** Called once when the pointer first reaches Run, to prepare the runner early. */
 	onWarm?: () => void;
 }
@@ -80,6 +82,17 @@ export function mountRunBar(host: HTMLElement, o: RunBarOptions): () => void {
 			e.preventDefault();
 			e.stopPropagation();
 			o.onPredict?.();
+		});
+	}
+
+	if (o.runnable && o.onTrace) {
+		const traceBtn = actions.createEl("button", { cls: "coder-btn coder-trace-btn", attr: { type: "button", "aria-label": t("Count how many times each line runs") } });
+		setIcon(traceBtn.createSpan({ cls: "coder-btn-icon" }), "footprints");
+		traceBtn.createSpan({ cls: "coder-btn-label", text: t("Trace") });
+		traceBtn.addEventListener("click", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			o.onTrace?.();
 		});
 	}
 

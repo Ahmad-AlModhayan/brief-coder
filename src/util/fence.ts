@@ -27,6 +27,10 @@ export interface FenceInfo {
 	page?: string;
 	/** `page` or `worker` in the fence overrides the guess about where JavaScript runs. */
 	mode?: "page" | "worker";
+	/** Trace: `call="fun(5)"`, a call run after the block, its value printed (C needs no `main` then). */
+	call?: string;
+	/** Trace: `n="1,10,100"`, values the block runs once each with (see parseNValues). */
+	n?: string;
 }
 
 const OPEN_RE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
@@ -38,7 +42,9 @@ const QUOTE_MARK = /^[ \t]*>[ \t]?/;
  * Finds top-level (or list-nested) fenced code blocks. Blocks inside blockquotes/callouts are skipped,
  * unless `quoted` is set (used to collect a note's web files, which may sit in a callout).
  */
-export function findFencedBlocks(lines: readonly string[], quoted = false): FencedBlock[] {
+export function findFencedBlocks(input: readonly string[], quoted = false): FencedBlock[] {
+	// A note saved with Windows line endings splits on "\n" with a "\r" left on each line.
+	const lines = input.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
 	const blocks: FencedBlock[] = [];
 	let i = 0;
 	while (i < lines.length) {
@@ -97,6 +103,8 @@ export function parseFenceInfo(info: string): FenceInfo {
 	if (page) result.page = page;
 	if (page !== undefined) result.mode = "page";
 	else if (attrs.has("worker")) result.mode = "worker";
+	if (attrs.get("call")) result.call = attrs.get("call");
+	if (attrs.get("n")) result.n = attrs.get("n");
 	return result;
 }
 
@@ -155,4 +163,15 @@ export function blockKeys(path: string, blocks: readonly FencedBlock[]): string[
 /** Returns the block containing the given 0-based line, if any. */
 export function blockAtLine(blocks: readonly FencedBlock[], line: number): FencedBlock | undefined {
 	return blocks.find((b) => line >= b.startLine && line <= b.endLine);
+}
+
+/**
+ * The one block of a note with this language and code: how a rendered block finds its source when
+ * Obsidian gives no section for it, so its fence attributes (`file=`, `call=`, `n=`) still apply.
+ * Two blocks with the same code are left unmatched rather than guessed.
+ */
+export function blockByCode<T extends FencedBlock>(blocks: readonly T[], lang: string, code: string): T | undefined {
+	const text = code.replace(/\n$/, "");
+	const hits = blocks.filter((b) => b.code === text && b.lang.toLowerCase() === lang.toLowerCase());
+	return hits.length === 1 ? hits[0] : undefined;
 }

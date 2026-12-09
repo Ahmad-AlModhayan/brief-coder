@@ -10,6 +10,8 @@ import { dirOf, fileReader, inlineAssets, locateBlock, pickPage, runsInPage, sit
 import { runPageHidden } from "./ui/pageFrame";
 import { SiteRegistry } from "./run/webroot";
 import { RunSession, SessionStore } from "./run/session";
+import { startTrace } from "./trace/runTrace";
+import { canTrace, parseNValues, traceConfirmCode, validCall } from "./trace/trace";
 import { moveNotebook, readTrustStore, revokeNotebook } from "./notebook/trust";
 import { CoderSettings, DEFAULT_SETTINGS, claimsNotebooks, mergeOpenExtensions, parseExtensionList } from "./settings";
 import { AgentChangesView, VIEW_TYPE_AGENT } from "./ui/agentView";
@@ -19,6 +21,7 @@ import { PredictModal } from "./ui/predictModal";
 import { NotebookView, VIEW_TYPE_NOTEBOOK } from "./ui/notebookView";
 import { readingViewProcessor } from "./ui/readingView";
 import { mountRunBar } from "./ui/runBar";
+import { mountReadingGutter } from "./ui/traceGutter";
 import { CoderSettingTab } from "./ui/settingsTab";
 import { blockAtLine, blockKeys, findFencedBlocks, parseFenceInfo, safeWebPath } from "./util/fence";
 import { inFolders, parseFolders } from "./util/folders";
@@ -61,6 +64,8 @@ export default class CoderPlugin extends Plugin {
 	private canSpawn: boolean | undefined;
 	/** Held changesets already announced, so each proposal gets one notice. */
 	private announced = new Set<string>();
+	/** A Live Preview redraw is waiting, after Trace counts came or went. */
+	private traceRedraw = 0;
 
 	/**
 	 * True when programs can be started on this device: Obsidian for desktop, where Node's
@@ -74,6 +79,7 @@ export default class CoderPlugin extends Plugin {
 	async onload(): Promise<void> {
 		setLanguage(getLanguage());
 		await this.loadSettings();
+		this.store.onTrace = () => this.redrawTraceGutters();
 
 		this.registerView(VIEW_TYPE_CODE, (leaf) => new CodeView(leaf, this));
 		this.registerView(VIEW_TYPE_AGENT, (leaf) => new AgentChangesView(leaf, this));
@@ -98,6 +104,8 @@ export default class CoderPlugin extends Plugin {
 
 	onunload(): void {
 		void this.sites.stopAll();
+		this.store.onTrace = undefined;
+		window.clearTimeout(this.traceRedraw);
 		this.store.dispose();
 		for (const unmount of Array.from(this.mounted)) unmount();
 	}
@@ -346,6 +354,46 @@ export default class CoderPlugin extends Plugin {
 		return { noteKey: target.path, registry: this.sites, files: prepared, file: info.file ? safeWebPath(info.file) ?? undefined : undefined, info, pageHtml };
 	}
 
+	// ---------- trace ----------
+
+	/** Trace: runs the block (once per n= value) and shows how many times each line ran, beside its lines. */
+	async traceBlock(target: BlockTarget): Promise<void> {
+		const lang = languageForFence(target.fence);
+		if (!lang || !canTrace(lang, this.desktop)) return;
+		const session = this.store.get(target.key);
+		if (session.running || this.starting.has(session)) return;
+		const info = parseFenceInfo(target.info);
+		const values = parseNValues(info.n);
+		if (!values) {
+			new Notice(t('n= takes up to 8 whole numbers, such as n="1,10,100".'));
+			return;
+		}
+		if (info.call !== undefined && !validCall(info.call)) {
+			new Notice(t('call= takes one plain call, such as call="sum_to(n)": a name, then names, numbers or strings in parentheses.'));
+			return;
+		}
+		this.starting.add(session);
+		try {
+			// The dialog shows all that runs: the block, and the call and n values added to it.
+			if (!(await this.confirmRun(lang.name, target.path, traceConfirmCode(lang.id, target.code, info.call, values)))) return;
+		} finally {
+			this.starting.delete(session);
+		}
+		await startTrace({ session: this.store.get(target.key), lang, code: target.code, values, call: info.call, cwd: this.blockCwd(target.path), settings: this.settings });
+	}
+
+	/** Live Preview draws Trace counts as decorations: editors redraw (once) when counts come or go. */
+	private redrawTraceGutters(): void {
+		if (this.traceRedraw) return;
+		this.traceRedraw = window.setTimeout(() => {
+			this.traceRedraw = 0;
+			this.app.workspace.getLeavesOfType("markdown").forEach((leaf) => {
+				const cm = (leaf.view as unknown as { editor?: { cm?: { dispatch: (t: object) => void } } }).editor?.cm;
+				cm?.dispatch({ effects: refreshEffect.of(null) });
+			});
+		}, 0);
+	}
+
 	// ---------- predict ----------
 
 	/**
@@ -407,7 +455,7 @@ export default class CoderPlugin extends Plugin {
 	 * Builds the bar + output for one code block (reading view or Live Preview). Returns an unmount
 	 * function; the plugin also calls it when it is disabled, so no bar outlives the plugin.
 	 */
-	mountBlock(host: HTMLElement, target: BlockTarget, afterUnmount?: () => void): () => void {
+	mountBlock(host: HTMLElement, target: BlockTarget, afterUnmount?: () => void, pre?: HTMLElement): () => void {
 		const lang = languageForFence(target.fence);
 		const info = parseFenceInfo(target.info);
 		const runnable = !info.noRun && canRun(lang, this.desktop);
@@ -423,13 +471,17 @@ export default class CoderPlugin extends Plugin {
 			onStop: () => session.stop(),
 			onClear: () => session.clear(),
 			onPredict: () => void this.predict([target], false),
+			onTrace: canTrace(lang, this.desktop) ? () => void this.traceBlock(target) : undefined,
 			onWarm: () => this.warmUp(),
 		});
+		// Reading view: Trace's counts go in a column beside the rendered lines (Live Preview draws its own).
+		const ungutter = pre ? mountReadingGutter(pre, session, target.code.split("\n").length) : null;
 		let mounted = true;
 		const unmount = () => {
 			if (!mounted) return;
 			mounted = false;
 			this.mounted.delete(unmount);
+			ungutter?.();
 			cleanup();
 			afterUnmount?.();
 		};
