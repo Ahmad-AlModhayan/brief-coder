@@ -167,6 +167,8 @@ export interface RequestOptions {
 	maxBytes?: number;
 	/** How long the whole request may take, redirects included. */
 	timeoutMs?: number;
+	/** The cookies to send and keep; the server's own jar when not given. */
+	jar?: Map<string, string>;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -279,9 +281,10 @@ export class PhpServer {
 		let body = method === "POST" ? formBody(spec.fields) : "";
 		let typed = spec.cookies;
 		const deadline = Date.now() + (opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+		const jar = opts.jar ?? this.jar;
 		for (let hop = 0; hop < 10; hop++) {
-			const res = await this.once(method, url, body, cookieHeader(this.jar, typed), { ...opts, timeoutMs: Math.max(1, deadline - Date.now()), totalMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS });
-			storeCookies(this.jar, res.setCookie);
+			const res = await this.once(method, url, body, cookieHeader(jar, typed), { ...opts, timeoutMs: Math.max(1, deadline - Date.now()), totalMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS });
+			storeCookies(jar, res.setCookie);
 			typed = ""; // typed cookies go with the first request; the rest use the jar
 			chain.push({ method, url, status: res.status, location: res.location });
 			if (res.status >= 300 && res.status < 400 && res.location) {

@@ -39,6 +39,8 @@ export interface StartRunOptions {
 	desktop: boolean;
 	/** The run has no input box (Predict): the program's stdin is closed at once, so a read ends instead of waiting. */
 	closeStdin?: boolean;
+	/** PHP pages start with no cookies and keep their own (Predict), so the note's session is neither seen nor changed. */
+	freshSession?: boolean;
 	/** Set for code blocks in a note. */
 	block?: BlockContext;
 }
@@ -101,7 +103,7 @@ export async function startRun(o: StartRunOptions): Promise<void> {
 				release = () => b.registry.release(site);
 				if (stoppedEarly()) return;
 				session.command = "php -S 127.0.0.1 (this note only)";
-				handle = await startPhpPage({ session, registry: b.registry, site, lang: languageById("php") ?? lang, settings, path: b.file ?? "", html });
+				handle = await startPhpPage({ session, registry: b.registry, site, lang: languageById("php") ?? lang, settings, path: b.file ?? "", html, freshSession: o.freshSession });
 			} catch (e) {
 				if (stoppedEarly()) return;
 				// No PHP here: the page is shown as an HTML block is without PHP files (its links and forms aren't sent anywhere).
@@ -120,7 +122,7 @@ export async function startRun(o: StartRunOptions): Promise<void> {
 			release = () => b.registry.release(site);
 			if (stoppedEarly()) return;
 			session.command = "php -S 127.0.0.1 (this note only)";
-			handle = await startPhpPage({ session, registry: b.registry, site, lang, settings, path });
+			handle = await startPhpPage({ session, registry: b.registry, site, lang, settings, path, freshSession: o.freshSession });
 		} else if (lang.inApp === "js" && (await useWorker(o))) {
 			if (stoppedEarly()) return;
 			session.command = "in-app (sandboxed worker)";

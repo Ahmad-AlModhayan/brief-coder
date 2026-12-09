@@ -285,6 +285,20 @@ describe("HTML blocks and Predict in a note with PHP files", () => {
 		assert.match(run.html ?? "", /<h1>Hi<\/h1>/);
 		await registry.stop("predict.md");
 	});
+
+	it("Predict starts a PHP page with a fresh session, and leaves Run's session as it was", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		const note = "```php\n<?php session_start(); $_SESSION['n'] = ($_SESSION['n'] ?? 0) + 1; echo 'visits=' . $_SESSION['n'];\n```";
+		assert.equal((await runNote(note, 0, "fresh.md")).out, "visits=1");
+		assert.equal((await runNote(note, 0, "fresh.md")).out, "visits=2");
+		const blocks = siteBlocks(note);
+		const ctx: BlockContext = { noteKey: "fresh.md", registry, files: siteFiles(blocks).files, info: parseFenceInfo("php"), pageHtml: "" };
+		const predicted = new RunSession("predict|fresh.md|0", 200_000);
+		await startRun({ session: predicted, lang: languageById("php")!, code: blocks[0].code, settings: DEFAULT_SETTINGS, desktop: true, isBlock: true, block: ctx, closeStdin: true, freshSession: true });
+		assert.equal(predicted.buffer.toString(), "visits=1");
+		assert.equal((await runNote(note, 0, "fresh.md")).out, "visits=3");
+		await registry.stop("fresh.md");
+	});
 });
 
 describe("an HTML block when PHP isn't available", () => {

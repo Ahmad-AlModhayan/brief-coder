@@ -258,6 +258,14 @@ body .markdown-rendered .coder-has-bar.coder-hide-copy > pre > .copy-code-button
 	height: var(--coder-preview-height, 160px);
 	min-height: 60px;
 }
+/* The next page loads here, out of sight, while the one on screen stays (outputView.ts). */
+.coder-preview.is-pending {
+	visibility: hidden;
+	height: 0;
+	min-height: 0;
+	border-top: 0;
+	resize: none;
+}
 .coder-preview.is-source {
 	overflow: auto;
 	resize: vertical;
@@ -799,8 +807,13 @@ body:not(.is-mobile) .coder-view-output .coder-output {
 .coder-predict-row.is-extra .coder-predict-mark {
 	color: var(--text-error);
 }
+/* On the red rows a faint grey is hard to read (#43): the labels there use the normal text colour. */
+.coder-predict-row.is-missing .coder-predict-label,
+.coder-predict-row.is-extra .coder-predict-label {
+	color: var(--text-normal);
+}
 .coder-predict-label {
-	color: var(--text-faint);
+	color: var(--text-muted);
 	font-family: var(--font-interface);
 	font-size: var(--font-ui-smaller);
 }
