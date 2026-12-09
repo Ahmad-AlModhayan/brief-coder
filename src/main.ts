@@ -6,6 +6,7 @@ import { PredictRun } from "./predict/compare";
 import { predictRunOf } from "./predict/flow";
 import { ScoreStore, dropScore, moveScore, readScoreStore, scoreOf } from "./predict/walk";
 import { BlockContext, canRun, startRun } from "./run/runner";
+import { seedSql } from "./run/pdo";
 import { dirOf, fileReader, inlineAssets, locateBlock, pickPage, runsInPage, siteBlocks, siteFiles, usesWebRoot } from "./run/site";
 import { runPageHidden } from "./ui/pageFrame";
 import { SiteRegistry } from "./run/webroot";
@@ -247,6 +248,18 @@ export default class CoderPlugin extends Plugin {
 		return result;
 	}
 
+	/** Whether the PHP that runs blocks has pdo_sqlite, which a `mysql:` PDO falls back to (settings → Check). null: PHP wasn't found or didn't answer. */
+	async phpHasPdoSqlite(): Promise<boolean | null> {
+		const php = LANGUAGES.find((l) => l.id === "php");
+		if (!php) return null;
+		const { candidates, resolveCommand, runEnv } = await import("./run/process");
+		const env = await runEnv();
+		const cmd = resolveCommand(candidates(php, this.settings, "run"), env);
+		if (!cmd) return null;
+		const { phpHasPdoSqlite } = await import("./run/pdo");
+		return phpHasPdoSqlite(cmd.exe, cmd.pre, env);
+	}
+
 	// ---------- running ----------
 
 	/** Code from notes outside the trusted folders (or every run, with "Ask before running") is shown before it runs. */
@@ -343,7 +356,29 @@ export default class CoderPlugin extends Plugin {
 			pageHtml = page ? (await inlineAssets(page.code, dirOf(dir), fileReader(files))).html : "";
 		}
 		if (refused.length) new Notice(t('Not files of the web root (no "..", no absolute paths): {files}', { files: refused.join(", ") }));
-		return { noteKey: target.path, registry: this.sites, files: prepared, file: info.file ? safeWebPath(info.file) ?? undefined : undefined, info, pageHtml };
+		return {
+			noteKey: target.path,
+			registry: this.sites,
+			files: prepared,
+			file: info.file ? safeWebPath(info.file) ?? undefined : undefined,
+			info,
+			pageHtml,
+			sql: seedSql(blocks),
+			askInstall: (names, folder) => this.askInstall(names, folder),
+		};
+	}
+
+	/** The one prompt before Brief Coder installs packages a Node block needs: it names them and the folder. */
+	private askInstall(names: string[], folder: string): Promise<boolean> {
+		return ask(
+			this.app,
+			t("Install {n} npm packages?", { n: names.length }),
+			t("The block uses packages that aren't installed: {names}. Brief Coder can install them with npm into its cache folder ({folder}) and reuse them in later runs. Packages run on your computer with your permissions.", {
+				names: names.join(", "),
+				folder,
+			}),
+			t("Install"),
+		);
 	}
 
 	// ---------- predict ----------

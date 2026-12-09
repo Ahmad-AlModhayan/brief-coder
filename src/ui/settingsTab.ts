@@ -14,6 +14,15 @@ function showStatus(el: HTMLElement, id: string, command: string | null): void {
 	else el.setText(t("Not found — install it, or enter its path"));
 }
 
+/** Under PHP: whether a `mysql:` PDO can fall back to SQLite here, with the fix when it can't. */
+function showPdoSqlite(el: HTMLElement, has: boolean | null): void {
+	if (has === null) return;
+	el.createDiv({
+		cls: `coder-lang-status ${has ? "is-found" : "is-missing"}`,
+		text: has ? t("✓ pdo_sqlite: PDO falls back to SQLite when no MySQL server answers") : t("pdo_sqlite is off, so PDO can't fall back to SQLite. Turn it on in php.ini: extension=pdo_sqlite"),
+	});
+}
+
 /** One settings row: its name and description (also what settings search matches) and its controls. */
 interface Row {
 	name: string;
@@ -334,6 +343,8 @@ export class CoderSettingTab extends PluginSettingTab {
 							b.setButtonText(t("Checking…"));
 							const found = await this.plugin.detectLanguages();
 							for (const [id, el] of statusEls) showStatus(el, id, found.get(id) ?? null);
+							const php = statusEls.get("php");
+							if (php && found.get("php")) showPdoSqlite(php, await this.plugin.phpHasPdoSqlite());
 							b.setDisabled(false);
 							b.setButtonText(t("Check again"));
 						}),
