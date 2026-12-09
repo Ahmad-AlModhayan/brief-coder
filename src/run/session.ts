@@ -15,6 +15,8 @@ export interface RunHandle {
 	live?: boolean;
 	/** Ends a live run as finished rather than stopped (Predict, once the page has loaded). */
 	finish?(): void;
+	/** A live run whose page comes later (a Node server): settles once the page is shown, or the program ended. */
+	ready?: Promise<void>;
 	/** Present when the program accepts typed input. */
 	writeStdin?(text: string): void;
 	done: Promise<RunExit>;
@@ -33,6 +35,8 @@ export interface PageControl {
 	resetSession(): void;
 	stopServer(): void;
 	serverAlive(): boolean;
+	/** What the page frame is called for screen readers; "PHP page" when not given. */
+	label?: string;
 }
 
 export interface RunSink {

@@ -30,8 +30,10 @@ export function describeChain(r: PageResult): string {
 export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 	const { session, site } = o;
 	const server = await o.registry.php(site, o.lang, o.settings);
-	const hide = [`${site.root}\\`, `${site.root}/`, `${site.root.replace(/\\/g, "/")}/`];
+	// The web root and the folder beside it (the PDO stand-in, the SQLite file) are both cut from what PHP prints.
+	const hide = [site.root, site.base].flatMap((r) => [`${r}\\`, `${r}/`, `${r.replace(/\\/g, "/")}/`]);
 	site.log = (text) => session.write("err", cutPaths(text, hide));
+	site.info = (text) => session.write("info", text);
 	let last = emptyRequest(o.path);
 	const jar = o.freshSession ? new Map<string, string>() : undefined;
 	/** The request on its way, so Stop can end it. */

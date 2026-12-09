@@ -84,6 +84,24 @@ const AR: Record<string, string> = {
 	"The PHP server didn't answer in {n} s.": "لم يُجب خادم PHP خلال {n} ث.",
 	"The note's other file= blocks are written to its web root and can run too: {files}": "تُكتب كتل file= الأخرى في الملاحظة إلى جذر الويب الخاص بها ويمكن أن تعمل أيضًا: {files}",
 	"Left out of the page (larger than {n} MB): {files}": "استُبعدت من الصفحة (أكبر من {n} ميغابايت): {files}",
+	// sites: PDO without MySQL, Node servers
+	"No MySQL server answered, so this ran with SQLite, seeded from the note's SQL.": "لم يُجب خادم MySQL، فعمل هذا مع SQLite المعبّأة من شيفرة SQL في الملاحظة.",
+	"SQL seed": "تعبئة SQL",
+	"✓ pdo_sqlite: PDO falls back to SQLite when no MySQL server answers": "✓ pdo_sqlite: يتحوّل PDO إلى SQLite حين لا يُجيب خادم MySQL",
+	"pdo_sqlite is off, so PDO can't fall back to SQLite. Turn it on in php.ini: extension=pdo_sqlite":
+		"pdo_sqlite معطّل، فلا يستطيع PDO التحوّل إلى SQLite. فعّله في php.ini: extension=pdo_sqlite",
+	"Node page": "صفحة Node",
+	"Port {asked} is in use, so the server listens on {port} instead.": "المنفذ {asked} مشغول، فيستمع الخادم على {port} بدلًا منه.",
+	"Listening on 127.0.0.1:{port}.": "يستمع على 127.0.0.1:{port}.",
+	"A server block needs Node.js, and Obsidian can't find it.": "كتلة الخادم تحتاج Node.js، ولا يجده Obsidian.",
+	"Install {n} npm packages?": "تثبيت {n} من حزم npm؟",
+	"The block uses packages that aren't installed: {names}. Brief Coder can install them with npm into its cache folder ({folder}) and reuse them in later runs. Packages run on your computer with your permissions.":
+		"تستخدم الكتلة حزمًا غير مثبّتة: {names}. يستطيع Brief Coder تثبيتها بـ npm في مجلد التخزين المؤقت الخاص به ({folder}) وإعادة استخدامها في المرات التالية. تعمل الحزم على حاسوبك بصلاحياتك.",
+	Install: "تثبيت",
+	"Not run: the block needs packages that aren't installed: {names}.": "لم تعمل: تحتاج الكتلة حزمًا غير مثبّتة: {names}.",
+	"Installing {names} didn't work (see the output above).": "لم ينجح تثبيت {names} (انظر المخرجات أعلاه).",
+	"Installing {names} into {folder}…": "يُثبَّت {names} في {folder}…",
+	"npm isn't installed, or Obsidian can't find it. It comes with Node.js.": "npm غير مثبّت، أو لا يجده Obsidian. يأتي مع Node.js.",
 	// notebooks
 	Notebook: "دفتر",
 	"This notebook can't be shown.": "تعذّر عرض هذا الدفتر.",

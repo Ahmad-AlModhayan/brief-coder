@@ -7,6 +7,7 @@ import { t } from "../i18n";
 import { LanguageDef } from "../languages";
 import { CoderSettings } from "../settings";
 import { PhpServer } from "./php";
+import { rewritePdo, sqliteNotice, takeSqliteMarker, writePdoShim } from "./pdo";
 import { candidates, holdTemp, loadNode, resolveCommand, runEnv } from "./process";
 import type { SiteFile } from "./site";
 
@@ -21,6 +22,10 @@ export class Site {
 	written = new Set<string>();
 	/** Where server output that isn't a page goes (the session of the block that ran last). */
 	log: (text: string) => void = () => undefined;
+	/** Where the server's notices go (a run that used SQLite for a `mysql:` PDO). */
+	info: (text: string) => void = () => undefined;
+	/** The note's Node servers (blocks that listen); Stop all, unload and quit end them. */
+	nodes = new Set<{ stopServer(): Promise<void> }>();
 	starting: Promise<PhpServer> | null = null;
 	/** Builds of the root run one after another, so two runs at once never make two roots. */
 	queue: Promise<void> = Promise.resolve();
@@ -52,7 +57,9 @@ export class SiteRegistry {
 			const now = new Date();
 			await fs.promises.utimes(site.base, now, now).catch(() => undefined);
 			const next = new Set<string>();
-			for (const f of files) {
+			for (const file of files) {
+				// The copy of a PHP file makes its PDO connections through the stand-in (see pdo.ts); the note doesn't change.
+				const f = /\.(?:php|phtml|inc)$/i.test(file.path) ? { ...file, code: rewritePdo(file.code) } : file;
 				const target = path.join(site.root, ...f.path.split("/"));
 				if (!target.startsWith(site.root + path.sep)) continue; // belt and braces: safeWebPath already refused these
 				await fs.promises.mkdir(path.dirname(target), { recursive: true });
@@ -99,6 +106,7 @@ export class SiteRegistry {
 			const { path } = await loadNode();
 			const cmd = resolveCommand(candidates(lang, settings, "run"), env);
 			if (!cmd) throw new Error(t("PHP isn't installed, or Obsidian can't find it."));
+			const prepend = await writePdoShim(site.base);
 			const server = await PhpServer.start({
 				exe: cmd.exe,
 				pre: cmd.pre,
@@ -106,7 +114,12 @@ export class SiteRegistry {
 				sessionDir: site.sessionDir,
 				router: path.join(site.base, "router.php"),
 				env,
-				onLog: (text) => site.log(text),
+				onLog: (raw) => {
+					const { text, found } = takeSqliteMarker(raw);
+					if (found) site.info(`${sqliteNotice()}\n`);
+					if (text.trim()) site.log(text);
+				},
+				prepend,
 			});
 			site.server = server;
 			// A server that ends on its own (a crash, or killed from outside) takes the root with it.
@@ -137,8 +150,9 @@ export class SiteRegistry {
 		await this.cleanup(site);
 	}
 
-	/** Ends every server (Stop all, unload, quit). */
+	/** Ends every server (Stop all, unload, quit), Node servers too. */
 	async stopAll(): Promise<void> {
+		await Promise.all(Array.from(this.sites.values(), (s) => Promise.all(Array.from(s.nodes, (n) => n.stopServer()))));
 		await Promise.all(Array.from(this.sites.keys(), (k) => this.stop(k)));
 	}
 }

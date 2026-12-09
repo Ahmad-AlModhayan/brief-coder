@@ -211,6 +211,14 @@ export class PhpServer {
 		return !this.exited;
 	}
 
+	/**
+	 * A server another program started and that answers without the secret (a Node block that
+	 * listens, see nodeServer.ts): requests, redirects, cookies and Stop work as for PHP.
+	 */
+	static adopt(port: number, child: ChildProcess): PhpServer {
+		return new PhpServer(port, child, "", "");
+	}
+
 	/** Runs `fn` once the server process has ended, however it ended. */
 	onExit(fn: () => void): void {
 		if (this.exited) fn();
@@ -228,6 +236,8 @@ export class PhpServer {
 		env: NodeJS.ProcessEnv;
 		/** Server output that isn't its access log. */
 		onLog: (text: string) => void;
+		/** A file PHP runs before every script (the PDO stand-in, see pdo.ts). */
+		prepend?: string;
 	}): Promise<PhpServer> {
 		const { fs } = await loadNode();
 		await fs.promises.writeFile(o.router, ROUTER, "utf8");
@@ -241,6 +251,7 @@ export class PhpServer {
 				"-d", "display_errors=1", "-d", "html_errors=0", "-d", "log_errors=0", "-d", "error_reporting=-1",
 				"-d", "xdebug.mode=off", // Xdebug would append a call stack (with temp paths) to every warning; php ignores the setting without the extension
 				"-d", `session.save_path=${o.sessionDir}`,
+				...(o.prepend ? ["-d", `auto_prepend_file=${o.prepend}`] : []),
 				"-S", `127.0.0.1:${port}`, "-t", o.root, o.router,
 			];
 			const env = { ...o.env, BRIEF_CODER_SECRET: secret, BRIEF_CODER_ID: id };
@@ -330,7 +341,8 @@ export class PhpServer {
 			};
 			const onAbort = (): void => fail(new Error(t("Stopped.")));
 			if (opts.signal?.aborted) return reject(new Error(t("Stopped.")));
-			const headers: Record<string, string | number> = { Connection: "close", "User-Agent": "Brief Coder", [SECRET_HEADER]: this.secret };
+			const headers: Record<string, string | number> = { Connection: "close", "User-Agent": "Brief Coder" };
+			if (this.secret) headers[SECRET_HEADER] = this.secret;
 			if (cookie) headers.Cookie = cookie;
 			if (method === "POST") {
 				headers["Content-Type"] = "application/x-www-form-urlencoded";

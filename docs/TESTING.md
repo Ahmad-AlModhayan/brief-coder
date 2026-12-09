@@ -101,6 +101,14 @@ page frame). These checks are for the next release run inside Obsidian; they hav
 | **Trace** in a note outside trusted folders, block with `call=` and `n=` | The dialog shows the code, then `call:` and `n =` lines |
 | **Trace** in an Arabic (RTL) vault | Counts read left to right, beside the code's lines |
 | Edit a line of a traced block in Live Preview | The counts go (they belonged to the old code) |
+| MySQL service stopped; a `sql` block with `CREATE TABLE … AUTO_INCREMENT … ENGINE=InnoDB` and inserts, and a PHP page that lists rows with `new PDO("mysql:host=localhost;dbname=…")` | Rows show; one blue line says SQLite was used |
+| The same page, edited to insert a row, Run twice | The second run starts from the note's SQL again (one inserted row, not two) |
+| Settings → Check with PHP installed | Under PHP, a line says whether `pdo_sqlite` is on (with the php.ini fix when it isn't) |
+| JavaScript block `require("http").createServer(…).listen(8080)` | The page shows; status stays running; **Stop** ends it and the port closes |
+| Two server blocks on the same port | The second says its port was in use and shows on another port |
+| Block with `const express = require("express")` and `express.static(path.join(__dirname, "public"))`, plus `file="public/index.html"` | One prompt names `express`; on **Install** npm's output shows, then the page; a second run doesn't ask |
+| The same prompt, **Cancel** | Nothing installed; the run says which packages are missing |
+| A server block running, then quit Obsidian | No `node` process left behind (Task Manager / `ps`) |
 
 ## 4. Not verified
 
