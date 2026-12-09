@@ -4,11 +4,12 @@
  */
 import { strict as assert } from "node:assert";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as net from "node:net";
 import { after, describe, it } from "node:test";
 import { languageById } from "../src/languages";
-import { cookieHeader, formBody, looksLikeHtml, storeCookies, takeErrors } from "../src/run/php";
-import { detect } from "../src/run/process";
+import { cookieHeader, emptyRequest, formBody, looksLikeHtml, pagePath, requestPath, storeCookies, takeErrors } from "../src/run/php";
+import { detect, pruneTemp } from "../src/run/process";
 import { BlockContext, startRun } from "../src/run/runner";
 import { RunSession } from "../src/run/session";
 import { siteBlocks, siteFiles } from "../src/run/site";
@@ -54,6 +55,18 @@ describe("request helpers", () => {
 		storeCookies(jar, ["old=deleted; Expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0"]);
 		assert.deepEqual(Array.from(jar), [["PHPSESSID", "abc"], ["theme", "dark"]]);
 		assert.equal(cookieHeader(jar, "theme=light; extra=1"), "PHPSESSID=abc; theme=light; extra=1");
+	});
+
+	it("request paths are encoded, and a page's address decodes without throwing", () => {
+		assert.equal(requestPath("shop/cart.php", ""), "/shop/cart.php");
+		assert.equal(requestPath("my page.php", "q=a b&r=1%202"), "/my%20page.php?q=a%20b&r=1%202");
+		assert.equal(requestPath("a?b.php", ""), "/a%3Fb.php");
+		assert.equal(requestPath("صفحة.php", "?x=ص"), `/${encodeURIComponent("صفحة")}.php?x=${encodeURIComponent("ص")}`);
+		assert.equal(requestPath("%zz.php", "p=100%"), "/%25zz.php?p=100%25");
+		assert.equal(pagePath("/my%20page.php"), "my page.php");
+		assert.equal(pagePath("/a%3Fb.php"), "a?b.php");
+		assert.equal(pagePath(`/${encodeURIComponent("صفحة")}.php`), "صفحة.php");
+		assert.equal(pagePath("/%zz.php"), "%zz.php");
 	});
 
 	it("tells pages from plain output, and pulls PHP errors out of a page", () => {
@@ -208,6 +221,139 @@ describe("PHP pages", () => {
 		const server = await registry.php((await registry.open("bind.md", [])) as never, languageById("php")!, DEFAULT_SETTINGS);
 		assert.ok(server.port > 0);
 		await registry.stop("bind.md");
+	});
+});
+
+/** A plain request to the port, the way another program or a browser page would make it (no secret). */
+const rawGet = (port: number, path: string) =>
+	new Promise<{ status: number; body: string }>((resolve, reject) => {
+		http.get({ host: "127.0.0.1", port, path, agent: false }, (res) => {
+			let body = "";
+			res.setEncoding("utf8");
+			res.on("data", (d: string) => (body += d));
+			res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+		}).on("error", reject);
+	});
+
+/** Starts a run without waiting for it, and resolves once the page's server is up. */
+async function startNote(note: string, key: string, settings = DEFAULT_SETTINGS) {
+	const blocks = siteBlocks(note);
+	const b = blocks[0];
+	const session = new RunSession(`${key}|0`, 200_000);
+	const ctx: BlockContext = { noteKey: key, registry, files: siteFiles(blocks).files, file: b.info.file, info: parseFenceInfo(`php file="${b.info.file}"`), pageHtml: "" };
+	const running = startRun({ session, lang: languageById("php")!, code: b.code, settings, desktop: true, isBlock: true, block: ctx });
+	for (let i = 0; i < 400 && !session.page; i++) await new Promise((r) => setTimeout(r, 25));
+	return { session, running };
+}
+
+describe("PHP server safety", () => {
+	it("Stop while a page loads ends the request and the server", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		const { session, running } = await startNote('```php file="slow.php"\n<?php sleep(20); echo "late";\n```', "stop.md");
+		const port = session.page!.port;
+		await new Promise((r) => setTimeout(r, 300));
+		const t0 = Date.now();
+		session.stop();
+		await running;
+		assert.ok(Date.now() - t0 < 5000, "Stop doesn't wait for the page");
+		assert.equal(session.status, "stopped");
+		assert.equal(session.page!.serverAlive(), false);
+		assert.equal(await portOpen(port), false);
+	});
+
+	it("the time limit ends the request and the server too", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		const { session, running } = await startNote('```php file="slow.php"\n<?php sleep(20); echo "late";\n```', "limit.md", { ...DEFAULT_SETTINGS, timeoutSeconds: 1 });
+		await running;
+		assert.equal(session.status, "stopped");
+		assert.match(session.buffer.toString(), /Stopped after 1 s/);
+		assert.equal(session.page!.serverAlive(), false);
+	});
+
+	it("a request without the plugin's secret is refused; static files are still served", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		const note = '```php file="p.php"\n<?php echo "ran";\n```\n```css file="s.css"\nbody { color: red }\n```';
+		const { session } = await runNote(note, 0, "secret.md");
+		assert.equal(session.buffer.toString(), "ran", "the plugin's own request is served");
+		const port = session.page!.port;
+		for (const p of ["/p.php", "/", "/p.php/x.css", "/P.PHP", "/nothing.php"]) assert.equal((await rawGet(port, p)).status, 403, p);
+		const css = await rawGet(port, "/s.css");
+		assert.equal(css.status, 200);
+		assert.match(css.body, /color: red/);
+		await registry.stop("secret.md");
+	});
+
+	it("paths with spaces, non-ASCII letters, %3F and a bad %zz", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		const note = '```php file="my page.php"\n<?php echo "space ok";\n```\n```php file="صفحة.php"\n<?php echo "arabic ok " . ($_GET["q"] ?? "");\n```';
+		const { session } = await runNote(note, 0, "paths.md");
+		assert.equal(session.buffer.toString(), "space ok");
+		const page = session.page!;
+		const base = `http://127.0.0.1:${page.port}/`;
+		await page.navigate(`${base}${encodeURIComponent("صفحة.php")}?q=a%20b`, "GET", "");
+		assert.equal(session.buffer.toString(), "arabic ok a b");
+		assert.equal(page.request.path, "صفحة.php");
+		await page.send({ method: "GET", path: "صفحة.php", query: "q=x y", fields: "", cookies: "" });
+		assert.equal(session.buffer.toString(), "arabic ok x y");
+		await page.navigate(`${base}my%3Fpage.php`, "GET", ""); // a file named "my?page.php", not my with a query
+		assert.match((session.html ?? "") + session.buffer.toString(), /404/);
+		await page.navigate(`${base}%zz.php`, "GET", "");
+		assert.match((session.html ?? "") + session.buffer.toString(), /404/);
+		await registry.stop("paths.md");
+	});
+
+	it("a page larger than the output limit, or one that never ends, is cut off", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		const note = '```php file="big.php"\n<?php echo str_repeat("x", 100000);\n```\n```php file="slow.php"\n<?php sleep(20);\n```';
+		const site = await registry.open("cap.md", siteFiles(siteBlocks(note)).files);
+		const server = await registry.php(site, languageById("php")!, DEFAULT_SETTINGS);
+		await assert.rejects(server.request(emptyRequest("big.php"), { maxBytes: 1000 }), /larger than/);
+		assert.equal((await server.request(emptyRequest("big.php"), { maxBytes: 200_000 })).body.length, 100000);
+		const t0 = Date.now();
+		await assert.rejects(server.request(emptyRequest("slow.php"), { timeoutMs: 500 }), /didn't answer/);
+		assert.ok(Date.now() - t0 < 5000);
+		registry.release(site);
+		await registry.stop("cap.md");
+	});
+});
+
+describe("web roots", () => {
+	const tmp = process.env.TEMP ?? process.env.TMPDIR ?? "/tmp";
+	const roots = () => fs.readdirSync(tmp).filter((n) => n.startsWith("brief-coder-site-"));
+
+	it("two runs at once share one web root", async () => {
+		const before = new Set(roots());
+		const files = [{ path: "a.txt", lang: "text", code: "a" }];
+		const [a, b] = await Promise.all([registry.open("race.md", files), registry.open("race.md", files)]);
+		assert.equal(a, b);
+		assert.equal(roots().filter((n) => !before.has(n)).length, 1);
+		registry.release(a);
+		registry.release(b);
+		await new Promise((r) => setTimeout(r, 200));
+		assert.equal(registry.has("race.md"), false);
+	});
+
+	it("the temp cleanup leaves a live web root alone, even an old one", async () => {
+		const site = await registry.open("prune.md", [{ path: "a.txt", lang: "text", code: "a" }]);
+		const old = new Date(Date.now() - 3 * 24 * 3600_000);
+		fs.utimesSync(site.base, old, old);
+		await pruneTemp();
+		assert.ok(fs.existsSync(site.base), "a root in use isn't pruned");
+		registry.release(site);
+	});
+
+	it("a server that ends on its own takes its web root with it", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		const { session } = await runNote('```php file="p.php"\n<?php echo "x";\n```', 0, "dies.md");
+		assert.equal(session.buffer.toString(), "x");
+		const site = await registry.open("dies.md", []);
+		const base = site.base;
+		const server = await registry.php(site, languageById("php")!, DEFAULT_SETTINGS);
+		registry.release(site);
+		await server.stop(); // as if php had crashed: not through the registry
+		await new Promise((r) => setTimeout(r, 300));
+		assert.equal(registry.has("dies.md"), false);
+		assert.equal(fs.existsSync(base), false);
 	});
 });
 

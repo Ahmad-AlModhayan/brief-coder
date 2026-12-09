@@ -2,7 +2,7 @@
 import type { LanguageDef } from "../languages";
 import type { CoderSettings } from "../settings";
 import { t } from "../i18n";
-import { PageResult, RequestSpec, emptyRequest, looksLikeHtml, takeErrors } from "./php";
+import { PageResult, RequestSpec, cutPaths, emptyRequest, looksLikeHtml, pagePath, takeErrors } from "./php";
 import type { PageControl, RunExit, RunHandle, RunSession } from "./session";
 import type { Site, SiteRegistry } from "./webroot";
 
@@ -14,6 +14,8 @@ export interface PhpPageOptions {
 	settings: CoderSettings;
 	/** Path of the page in the web root (the block's file, or its scratch file). */
 	path: string;
+	/** An HTML block's page: shown as it is, with its links and forms going to the note's server (no first request). */
+	html?: string;
 }
 
 /** `POST /save.php → 302 → GET /thanks.php`, when the request was redirected. */
@@ -27,12 +29,25 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 	const { session, site } = o;
 	const server = await o.registry.php(site, o.lang, o.settings);
 	const hide = [`${site.root}\\`, `${site.root}/`, `${site.root.replace(/\\/g, "/")}/`];
-	const tidy = (text: string): string => hide.reduce((acc, h) => acc.split(h).join(""), text);
-	site.log = (text) => session.write("err", tidy(text));
+	site.log = (text) => session.write("err", cutPaths(text, hide));
 	let last = emptyRequest(o.path);
+	/** The request on its way, so Stop can end it. */
+	let inflight: AbortController | null = null;
+	let stopping: Promise<void> | null = null;
+
+	const fetchPage = async (spec: RequestSpec): Promise<PageResult> => {
+		const ctl = (inflight = new AbortController());
+		try {
+			// A page bigger than the output panel holds is cut off rather than read whole.
+			return await server.request(spec, { signal: ctl.signal, maxBytes: session.buffer.maxChars });
+		} finally {
+			if (inflight === ctl) inflight = null;
+		}
+	};
 
 	const show = (r: PageResult): number => {
-		last = { method: r.method, path: decodeURIComponent(r.url.split("?")[0]).replace(/^\//, ""), query: r.url.includes("?") ? r.url.slice(r.url.indexOf("?") + 1) : "", fields: last.fields, cookies: "" };
+		const [where, query = ""] = r.url.split(/\?(.*)/s);
+		last = { method: r.method, path: pagePath(where), query, fields: last.fields, cookies: "" };
 		control.request = last;
 		const { text, errors } = takeErrors(r.body, hide);
 		const chain = describeChain(r);
@@ -56,11 +71,17 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 		session.buffer.clear();
 		last = spec;
 		try {
-			show(await server.request(spec));
+			show(await fetchPage(spec));
 		} catch (e) {
 			session.setPage(null);
 			session.write("err", `${e instanceof Error ? e.message : String(e)}\n`);
 		}
+	};
+
+	/** Stop, the time limit and Stop server: the request on its way ends, and so does the server. */
+	const stop = (): Promise<void> => {
+		inflight?.abort();
+		return (stopping ??= o.registry.stop(site.key));
 	};
 
 	const control: PageControl = {
@@ -75,21 +96,29 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 				return;
 			}
 			if (u.hostname !== "127.0.0.1" || u.port !== String(server.port)) return; // only this note's own server
-			await send({ method, path: decodeURIComponent(u.pathname).replace(/^\//, ""), query: u.search.replace(/^\?/, ""), fields, cookies: "" });
+			await send({ method, path: pagePath(u.pathname), query: u.search.replace(/^\?/, ""), fields, cookies: "" });
 		},
 		resetSession: () => server.resetSession(),
-		stopServer: () => void o.registry.stop(site.key),
+		stopServer: () => void stop(),
 		serverAlive: () => server.alive,
 	};
 	session.page = control;
 
 	const done = (async (): Promise<RunExit> => {
+		if (o.html !== undefined) {
+			session.setPage(o.html);
+			return { code: 0 };
+		}
 		try {
-			const status = show(await server.request(last));
+			const status = show(await fetchPage(last));
 			return { code: status >= 500 ? 1 : 0 };
 		} catch (e) {
+			if (stopping) {
+				await stopping;
+				return { code: null, signal: "SIGTERM" };
+			}
 			return { code: null, error: e instanceof Error ? e.message : String(e) };
 		}
 	})();
-	return { stop: () => undefined, done };
+	return { stop: () => void stop(), done };
 }

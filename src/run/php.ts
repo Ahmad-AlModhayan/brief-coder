@@ -6,7 +6,8 @@
  * everywhere, and a redirect is followed and shown. Desktop only; Node modules load on first use.
  */
 import type { ChildProcess } from "child_process";
-import { killTree, node, spawnSmart } from "./process";
+import { t } from "../i18n";
+import { isWin, killTree, loadNode, node, spawnSmart } from "./process";
 
 export interface RequestSpec {
 	method: "GET" | "POST";
@@ -89,15 +90,92 @@ const PHP_ERROR = /\n?(?:(?:PHP )?(?:Fatal error|Parse error): [\s\S]*?on line \
 /** The server's own log lines (start-up, accepted/closed connections, each request), which aren't the program's output. */
 const ACCESS_LOG = /^\[[^\]]*\] (?:PHP [\d.]+\S* Development Server .*|\S+:\d+ (?:Accepted|Closing|Closed .*|\[\d+\]: .*))$/;
 
+/** The text with the temporary folders in `hide` cut out, so messages show `save.php`, not a path in the temp folder. */
+export function cutPaths(text: string, hide: readonly string[]): string {
+	return hide.reduce((acc, h) => acc.split(h).join(""), text);
+}
+
 /** Splits PHP's error text out of a page: the page without it, and the errors as lines (temporary folders in `hide` are cut from paths). */
 export function takeErrors(body: string, hide: string[]): { text: string; errors: string[] } {
 	const errors: string[] = [];
 	const text = body.replace(PHP_ERROR, (m) => {
-		errors.push(hide.reduce((acc, h) => acc.split(h).join(""), m.trim()).replace(/^PHP /, ""));
+		errors.push(cutPaths(m.trim(), hide).replace(/^PHP /, ""));
 		return "";
 	});
 	return { text, errors };
 }
+
+/** A query string as typed, made safe for the request line: spaces and other characters encoded, `%xx` kept, a stray `%` encoded. */
+function encodeQuery(q: string): string {
+	return q.replace(/%(?![0-9a-f]{2})/gi, "%25").replace(/[^A-Za-z0-9\-._~!$&'()*+,;=:@/?%]/gu, (c) => encodeURIComponent(c));
+}
+
+/** The request line's address for a page of the web root: every folder and file name encoded (so `?` and `#` in a name stay in the name), then the query. */
+export function requestPath(path: string, query: string): string {
+	const p = path.replace(/^\/+/, "").split("/").map((s) => encodeURIComponent(s)).join("/");
+	const q = query.trim().replace(/^\?/, "");
+	return `/${p}${q ? `?${encodeQuery(q)}` : ""}`;
+}
+
+/** The page path of an address's path part ("/my%20page.php" gives "my page.php"); a bad escape such as `%zz` is kept as written. */
+export function pagePath(pathname: string): string {
+	const raw = pathname.replace(/^\/+/, "");
+	try {
+		return decodeURIComponent(raw);
+	} catch {
+		return raw;
+	}
+}
+
+/** The header that carries the server's secret: only the plugin knows it, so only the plugin can run the note's PHP. */
+const SECRET_HEADER = "X-Brief-Coder";
+/** Asked once the port answers, to be sure it is this server and not another program that took the port. */
+const PING_PATH = "/__brief_coder_ping__";
+
+/**
+ * The router `php -S` runs before every request. With the secret (the plugin's own requests) the
+ * request goes on as usual (`return false`). Without it, only static files of the web root are served
+ * (stylesheets, scripts and images a page links), and anything PHP would run gets 403: another program,
+ * or a web page in a browser, can't run the note's code. A browser can't add the header to a cross-site
+ * request without a preflight, which this server never answers.
+ */
+export const ROUTER = `<?php
+$secret = (string) getenv('BRIEF_CODER_SECRET');
+$path = rawurldecode((string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH));
+if ($secret !== '' && hash_equals($secret, (string) ($_SERVER['HTTP_X_BRIEF_CODER'] ?? ''))) {
+	if ($path === '${PING_PATH}') {
+		header('Content-Type: text/plain');
+		echo getenv('BRIEF_CODER_ID');
+		return true;
+	}
+	return false;
+}
+$root = realpath($_SERVER['DOCUMENT_ROOT']);
+$file = realpath($_SERVER['DOCUMENT_ROOT'] . $path);
+if ($root !== false && $file !== false && strpos($file, $root . DIRECTORY_SEPARATOR) === 0 && is_file($file) && !preg_match('/\\.(php\\d*|phtml|phar)$/i', $file)) return false;
+http_response_code(403);
+header('Content-Type: text/plain');
+echo 'Forbidden';
+return true;
+`;
+
+export interface RequestOptions {
+	/** Aborts the request (Stop). */
+	signal?: AbortSignal;
+	/** The most a response may hold; a larger one is cut off with an error. */
+	maxBytes?: number;
+	/** How long the whole request may take, redirects included. */
+	timeoutMs?: number;
+}
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
+
+function randomHex(bytes: number): string {
+	return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const seconds = (ms: number): number => Math.round(ms / 100) / 10;
 
 /** What a response shows: rendered when it has markup, plain output otherwise. */
 export function looksLikeHtml(body: string, contentType: string): boolean {
@@ -109,16 +187,20 @@ export class PhpServer {
 	readonly jar = new Map<string, string>();
 	private exited = false;
 	private waiters: Array<() => void> = [];
+	private exitListeners: Array<() => void> = [];
 
 	private constructor(
 		readonly port: number,
 		private child: ChildProcess,
 		/** Where this server keeps its session files. */
 		readonly sessionDir: string,
+		/** Sent with every request; the router refuses PHP requests without it. */
+		private secret: string,
 	) {
 		child.on("exit", () => {
 			this.exited = true;
 			this.waiters.splice(0).forEach((w) => w());
+			this.exitListeners.splice(0).forEach((w) => w());
 		});
 	}
 
@@ -126,26 +208,39 @@ export class PhpServer {
 		return !this.exited;
 	}
 
-	/** Starts `exe pre… -S 127.0.0.1:<free port> -t root`, and waits until it answers. */
+	/** Runs `fn` once the server process has ended, however it ended. */
+	onExit(fn: () => void): void {
+		if (this.exited) fn();
+		else this.exitListeners.push(fn);
+	}
+
+	/** Starts `exe pre… -S 127.0.0.1:<free port> -t root router.php`, and waits until it answers as itself. */
 	static async start(o: {
 		exe: string;
 		pre: string[];
 		root: string;
 		sessionDir: string;
+		/** Where the router script is written (outside the web root). */
+		router: string;
 		env: NodeJS.ProcessEnv;
 		/** Server output that isn't its access log. */
 		onLog: (text: string) => void;
 	}): Promise<PhpServer> {
+		const { fs } = await loadNode();
+		await fs.promises.writeFile(o.router, ROUTER, "utf8");
 		let lastError = "";
 		for (let attempt = 0; attempt < 3; attempt++) {
 			const port = await freePort();
+			const secret = randomHex(24);
+			const id = randomHex(12);
 			const args = [
 				...o.pre,
 				"-d", "display_errors=1", "-d", "html_errors=0", "-d", "log_errors=0", "-d", "error_reporting=-1",
 				"-d", `session.save_path=${o.sessionDir}`,
-				"-S", `127.0.0.1:${port}`, "-t", o.root,
+				"-S", `127.0.0.1:${port}`, "-t", o.root, o.router,
 			];
-			const child = spawnSmart(o.exe, args, { cwd: o.root, env: o.env, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+			const env = { ...o.env, BRIEF_CODER_SECRET: secret, BRIEF_CODER_ID: id };
+			const child = spawnSmart(o.exe, args, { cwd: o.root, env, windowsHide: true, detached: !isWin(), stdio: ["ignore", "pipe", "pipe"] });
 			let log = "";
 			const onData = (d: string) => {
 				log += d;
@@ -156,11 +251,16 @@ export class PhpServer {
 			child.stderr?.setEncoding("utf8");
 			child.stdout?.on("data", onData);
 			child.stderr?.on("data", onData);
-			const server = new PhpServer(port, child, o.sessionDir);
+			const server = new PhpServer(port, child, o.sessionDir, secret);
 			const error = await new Promise<string>((resolve) => {
 				child.on("error", (e) => resolve(e.message));
-				child.on("exit", () => resolve(log.trim() || "php stopped at once"));
-				void waitForPort(port, 8000).then((ok) => resolve(ok ? "" : "php didn't start in 8 s"));
+				child.on("exit", () => resolve(log.trim() || t("PHP stopped as soon as it started.")));
+				void waitForPort(port, 8000).then(async (ok) => {
+					if (!ok) return resolve(t("PHP didn't start in {n} s.", { n: 8 }));
+					// Another program could have taken the port between freePort() and php's start: only ours knows the id.
+					const answer = await server.once("GET", PING_PATH, "", "", { timeoutMs: 5000 }).catch(() => null);
+					resolve(answer?.body === id ? "" : t("Another program answered on port {port}.", { port }));
+				});
 			});
 			if (!error) return server;
 			lastError = error;
@@ -170,14 +270,15 @@ export class PhpServer {
 	}
 
 	/** Makes the request, follows redirects (up to 10), and keeps the cookies the server sets. */
-	async request(spec: RequestSpec): Promise<PageResult> {
+	async request(spec: RequestSpec, opts: RequestOptions = {}): Promise<PageResult> {
 		const chain: Hop[] = [];
 		let method: "GET" | "POST" = spec.method;
-		let url = `/${spec.path.replace(/^\/+/, "")}${spec.query.trim() ? `?${spec.query.trim().replace(/^\?/, "")}` : ""}`;
+		let url = requestPath(spec.path, spec.query);
 		let body = method === "POST" ? formBody(spec.fields) : "";
 		let typed = spec.cookies;
+		const deadline = Date.now() + (opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 		for (let hop = 0; hop < 10; hop++) {
-			const res = await this.once(method, url, body, cookieHeader(this.jar, typed));
+			const res = await this.once(method, url, body, cookieHeader(this.jar, typed), { ...opts, timeoutMs: Math.max(1, deadline - Date.now()), totalMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS });
 			storeCookies(this.jar, res.setCookie);
 			typed = ""; // typed cookies go with the first request; the rest use the jar
 			chain.push({ method, url, status: res.status, location: res.location });
@@ -198,14 +299,33 @@ export class PhpServer {
 			}
 			return { ...res, url, chain, method };
 		}
-		throw new Error("Too many redirects (10).");
+		throw new Error(t("Too many redirects ({n}).", { n: 10 }));
 	}
 
-	private once(method: string, path: string, body: string, cookie: string): Promise<{ status: number; body: string; contentType: string; location?: string; setCookie?: string[] }> {
-		// eslint-disable-next-line @typescript-eslint/no-require-imports -- desktop-only module, loaded on first request
-		const http = require("http") as typeof import("http");
+	private once(
+		method: string,
+		path: string,
+		body: string,
+		cookie: string,
+		opts: RequestOptions & { totalMs?: number },
+	): Promise<{ status: number; body: string; contentType: string; location?: string; setCookie?: string[] }> {
+		const { http } = node();
+		const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
+		const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 		return new Promise((resolve, reject) => {
-			const headers: Record<string, string | number> = { Connection: "close", "User-Agent": "Brief Coder" };
+			let settled = false;
+			let timer = 0;
+			const fail = (e: Error): void => {
+				if (settled) return;
+				settled = true;
+				window.clearTimeout(timer);
+				opts.signal?.removeEventListener("abort", onAbort);
+				req.destroy();
+				reject(e);
+			};
+			const onAbort = (): void => fail(new Error(t("Stopped.")));
+			if (opts.signal?.aborted) return reject(new Error(t("Stopped.")));
+			const headers: Record<string, string | number> = { Connection: "close", "User-Agent": "Brief Coder", [SECRET_HEADER]: this.secret };
 			if (cookie) headers.Cookie = cookie;
 			if (method === "POST") {
 				headers["Content-Type"] = "application/x-www-form-urlencoded";
@@ -213,20 +333,32 @@ export class PhpServer {
 			}
 			const req = http.request({ host: "127.0.0.1", port: this.port, path, method, headers, agent: false }, (res) => {
 				const chunks: Buffer[] = [];
-				res.on("data", (c: Buffer) => chunks.push(c));
-				res.on("end", () =>
+				let size = 0;
+				res.on("data", (c: Buffer) => {
+					size += c.length;
+					if (size > maxBytes) {
+						res.destroy();
+						fail(new Error(t("The page is larger than {n} KB (the output limit in settings).", { n: Math.round(maxBytes / 1024) })));
+					} else chunks.push(c);
+				});
+				res.on("end", () => {
+					if (settled) return;
+					settled = true;
+					window.clearTimeout(timer);
+					opts.signal?.removeEventListener("abort", onAbort);
 					resolve({
 						status: res.statusCode ?? 0,
 						body: Buffer.concat(chunks).toString("utf8"),
 						contentType: String(res.headers["content-type"] ?? ""),
 						location: typeof res.headers.location === "string" ? res.headers.location : undefined,
 						setCookie: res.headers["set-cookie"],
-					}),
-				);
-				res.on("error", reject);
+					});
+				});
+				res.on("error", (e) => fail(e));
 			});
-			req.on("error", reject);
-			req.setTimeout(30_000, () => req.destroy(new Error("The PHP server didn't answer in 30 s.")));
+			req.on("error", (e) => fail(e));
+			timer = window.setTimeout(() => fail(new Error(t("The PHP server didn't answer in {n} s.", { n: seconds(opts.totalMs ?? timeoutMs) }))), timeoutMs);
+			opts.signal?.addEventListener("abort", onAbort, { once: true });
 			if (method === "POST") req.write(body);
 			req.end();
 		});
@@ -255,8 +387,7 @@ export class PhpServer {
 }
 
 function freePort(): Promise<number> {
-	// eslint-disable-next-line @typescript-eslint/no-require-imports -- desktop-only module, loaded on first request
-	const net = require("net") as typeof import("net");
+	const { net } = node();
 	return new Promise((resolve, reject) => {
 		const s = net.createServer();
 		s.on("error", reject);
@@ -268,8 +399,7 @@ function freePort(): Promise<number> {
 }
 
 function waitForPort(port: number, ms: number): Promise<boolean> {
-	// eslint-disable-next-line @typescript-eslint/no-require-imports -- desktop-only module, loaded on first request
-	const net = require("net") as typeof import("net");
+	const { net } = node();
 	const end = Date.now() + ms;
 	return new Promise((resolve) => {
 		const attempt = () => {

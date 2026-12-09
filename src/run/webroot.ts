@@ -3,10 +3,11 @@
  * `include_once`, `require` and relative links resolve. It is rebuilt from the note's current blocks
  * before each run, and removed once nothing uses it (no run in progress, no server).
  */
+import { t } from "../i18n";
 import { LanguageDef } from "../languages";
 import { CoderSettings } from "../settings";
 import { PhpServer } from "./php";
-import { candidates, loadNode, resolveCommand, runEnv } from "./process";
+import { candidates, holdTemp, loadNode, resolveCommand, runEnv } from "./process";
 import type { SiteFile } from "./site";
 
 export class Site {
@@ -21,6 +22,8 @@ export class Site {
 	/** Where server output that isn't a page goes (the session of the block that ran last). */
 	log: (text: string) => void = () => undefined;
 	starting: Promise<PhpServer> | null = null;
+	/** Builds of the root run one after another, so two runs at once never make two roots. */
+	queue: Promise<void> = Promise.resolve();
 
 	constructor(readonly key: string) {}
 }
@@ -31,18 +34,23 @@ export class SiteRegistry {
 	/** Builds (or rebuilds) the root of a note from its files. Call `release` when the run is over. */
 	async open(key: string, files: readonly SiteFile[]): Promise<Site> {
 		const { fs, path, os } = await loadNode();
-		let site = this.sites.get(key);
-		if (!site) this.sites.set(key, (site = new Site(key)));
+		let found = this.sites.get(key);
+		if (!found) this.sites.set(key, (found = new Site(key)));
+		const site = found;
 		site.refs++;
-		try {
+		const build = async (): Promise<void> => {
 			if (!site.base || !fs.existsSync(site.base)) {
 				site.base = await fs.promises.mkdtemp(path.join(os.tmpdir(), "brief-coder-site-"));
+				holdTemp(site.base, true);
 				site.root = path.join(site.base, "www");
 				site.sessionDir = path.join(site.base, "sessions");
 				await fs.promises.mkdir(site.root, { recursive: true });
 				await fs.promises.mkdir(site.sessionDir, { recursive: true });
 				site.written.clear();
 			}
+			// A root in use stays fresh for the temp cleanup of other Obsidian windows (see pruneTemp).
+			const now = new Date();
+			await fs.promises.utimes(site.base, now, now).catch(() => undefined);
 			const next = new Set<string>();
 			for (const f of files) {
 				const target = path.join(site.root, ...f.path.split("/"));
@@ -54,6 +62,11 @@ export class SiteRegistry {
 			}
 			for (const old of site.written) if (!next.has(old)) await fs.promises.rm(path.join(site.root, ...old.split("/")), { force: true });
 			site.written = next;
+		};
+		const turn = site.queue.then(build, build);
+		site.queue = turn.catch(() => undefined);
+		try {
+			await turn;
 			return site;
 		} catch (e) {
 			this.release(site);
@@ -75,6 +88,7 @@ export class SiteRegistry {
 		const base = site.base;
 		site.base = "";
 		await fs.promises.rm(base, { recursive: true, force: true }).catch(() => undefined);
+		holdTemp(base, false);
 	}
 
 	/** The note's PHP server: started on first use, then reused by every run of the note. */
@@ -82,17 +96,24 @@ export class SiteRegistry {
 		if (site.server?.alive) return site.server;
 		site.starting ??= (async () => {
 			const env = await runEnv();
+			const { path } = await loadNode();
 			const cmd = resolveCommand(candidates(lang, settings, "run"), env);
-			if (!cmd) throw new Error("PHP isn't installed, or Obsidian can't find it.");
+			if (!cmd) throw new Error(t("PHP isn't installed, or Obsidian can't find it."));
 			const server = await PhpServer.start({
 				exe: cmd.exe,
 				pre: cmd.pre,
 				root: site.root,
 				sessionDir: site.sessionDir,
+				router: path.join(site.base, "router.php"),
 				env,
 				onLog: (text) => site.log(text),
 			});
 			site.server = server;
+			// A server that ends on its own (a crash, or killed from outside) takes the root with it.
+			server.onExit(() => {
+				if (site.server === server) site.server = null;
+				void this.cleanup(site);
+			});
 			return server;
 		})().finally(() => (site.starting = null));
 		return site.starting;

@@ -78,7 +78,8 @@ export function runsInPage(info: FenceInfo, code: string): boolean {
 
 /** PHP that waits for typed input is a command-line program, not a page. */
 export function isPhpPage(code: string): boolean {
-	return !/\b(?:STDIN|readline|fgets\s*\(\s*STDIN|\$argv|\$argc)\b|php:\/\/stdin/i.test(code);
+	// `$` isn't a word character, so the argument names get no `\b` in front.
+	return !/\b(?:STDIN|readline)\b|\$(?:argv|argc)\b|php:\/\/stdin/i.test(code);
 }
 
 // ---------- relative files in a page ----------
@@ -109,8 +110,13 @@ export function mimeFor(path: string): string {
 	return MIME[path.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
 }
 
-const dirOf = (p: string): string => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
-const attr = (tag: string, name: string): string | undefined => new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag)?.slice(1).find((x) => x !== undefined);
+/** The folder of a path inside a root ("shop/cart.php" gives "shop", "a.php" gives ""). */
+export const dirOf = (p: string): string => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+const attrRe = (name: string): RegExp => new RegExp(`(\\s${name}\\s*=\\s*)(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i");
+const attr = (tag: string, name: string): string | undefined => attrRe(name).exec(tag)?.slice(2).find((x) => x !== undefined);
+/** The tag with one attribute's value replaced (only that attribute: the same text elsewhere in the tag stays). */
+const setAttr = (tag: string, name: string, value: string): string => tag.replace(attrRe(name), (_m, pre: string) => `${pre}"${value.replace(/"/g, "&quot;")}"`);
+const CSS_URL = /url\(\s*(?:"([^"]+)"|'([^']+)'|([^)"'\s]+))\s*\)/gi;
 const dataUrl = (a: { data: string; mime: string }): string => `data:${a.mime};base64,${a.data}`;
 /** Text goes inside <style>/<script>, where `</style>` would end it early. */
 const safeInline = (text: string, tag: string): string => text.replace(new RegExp(`</(${tag})`, "gi"), "<\\/$1");
@@ -130,37 +136,43 @@ export async function inlineAssets(html: string, baseDir: string, read: (path: s
 		if (!p) cache.set(path, (p = read(path).catch(() => null)));
 		return p.then((asset) => (asset ? (used.add(path), { path, asset }) : null));
 	};
+	/** Each `url(...)` of a stylesheet that names a file of the root becomes a data URL; nothing else in the text changes. */
 	const css = async (text: string, from: string): Promise<string> => {
-		const urls = Array.from(new Set(Array.from(text.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)"'\s]+))\s*\)/gi), (m) => m[1] ?? m[2] ?? m[3])));
-		let out = text;
-		for (const u of urls) {
+		const found = new Map<string, string>();
+		for (const m of text.matchAll(CSS_URL)) {
+			const u = m[1] ?? m[2] ?? m[3];
+			if (found.has(u)) continue;
 			const hit = await get(from, u);
-			if (hit && "data" in hit.asset) out = out.split(u).join(dataUrl(hit.asset));
+			found.set(u, hit && "data" in hit.asset ? `url(${dataUrl(hit.asset)})` : "");
 		}
-		return out;
+		return text.replace(CSS_URL, (m: string, a?: string, b?: string, c?: string) => found.get(a ?? b ?? c ?? "") || m);
 	};
-	const replacements: Array<[string, string]> = [];
+	// Built piece by piece from the match positions, so a replacement is never searched for again.
+	let out = "";
+	let at = 0;
 	for (const m of html.matchAll(/<link\b[^>]*>|<script\b[^>]*\bsrc\s*=[^>]*>\s*<\/script\s*>|<img\b[^>]*>/gi)) {
 		const tag = m[0];
 		const kind = tag.slice(1, 5).toLowerCase();
+		let next: string | null = null;
 		if (kind === "link") {
 			const href = attr(tag, "href");
-			if (!href || !/stylesheet/i.test(attr(tag, "rel") ?? "")) continue;
-			const hit = await get(baseDir, href);
-			if (hit && "text" in hit.asset) replacements.push([tag, `<style>${safeInline(await css(hit.asset.text, dirOf(hit.path)), "style")}</style>`]);
+			const hit = href && /stylesheet/i.test(attr(tag, "rel") ?? "") ? await get(baseDir, href) : null;
+			if (hit && "text" in hit.asset) next = `<style>${safeInline(await css(hit.asset.text, dirOf(hit.path)), "style")}</style>`;
 		} else if (kind === "scri") {
 			const src = attr(tag, "src");
 			const hit = src ? await get(baseDir, src) : null;
 			const open = /^<script\b[^>]*>/i.exec(tag)?.[0] ?? "<script>";
-			if (hit && "text" in hit.asset) replacements.push([tag, `${open.replace(/\s+src\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, "")}${safeInline(hit.asset.text, "script")}</script>`]);
+			if (hit && "text" in hit.asset) next = `${open.replace(/\s+src\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, "")}${safeInline(hit.asset.text, "script")}</script>`;
 		} else {
 			const src = attr(tag, "src");
 			const hit = src ? await get(baseDir, src) : null;
-			if (src && hit && "data" in hit.asset) replacements.push([tag, tag.replace(src, dataUrl(hit.asset))]);
+			if (hit && "data" in hit.asset) next = setAttr(tag, "src", dataUrl(hit.asset));
 		}
+		if (next === null) continue;
+		out += html.slice(at, m.index) + next;
+		at = m.index + tag.length;
 	}
-	let out = html;
-	for (const [from, to] of replacements) out = out.replace(from, () => to);
+	out += html.slice(at);
 	return { html: out, used: Array.from(used) };
 }
 

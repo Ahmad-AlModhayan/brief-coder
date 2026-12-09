@@ -128,6 +128,12 @@ describe("DOM detection", () => {
 		assert.equal(isPhpPage("$l = fgets(STDIN);"), false);
 		assert.equal(isPhpPage("$n = readline('Name: ');"), false);
 	});
+	it("PHP that reads its command-line arguments stays a command-line program", () => {
+		assert.equal(isPhpPage("echo $argv[1];"), false);
+		assert.equal(isPhpPage("echo count($argv);"), false);
+		assert.equal(isPhpPage("$x = $argc;"), false);
+		assert.equal(isPhpPage("$argvalue = 1; echo $argvalue;"), true);
+	});
 });
 
 describe("relative files", () => {
@@ -158,6 +164,28 @@ describe("relative files", () => {
 		assert.match(out, /<img src="https:\/\/x\.org\/y\.png">/);
 		assert.match(out, /<link rel="stylesheet" href="missing\.css">/);
 		assert.deepEqual(used.sort(), ["site/css/store.css", "site/img/bg.png", "site/img/logo.png", "site/js/app.js"]);
+	});
+
+	it("replaces only the exact url(), href and src, not the same text elsewhere", async () => {
+		const css = new Map<string, Asset>([
+			["a.css", { text: '.bg.png-icon { background: url(bg.png) } .x::after { content: "bg.png" }' }],
+			["bg.png", { data: "QUJD", mime: "image/png" }],
+		]);
+		const { html: out } = await inlineAssets('<link rel="stylesheet" href="a.css"><img alt="bg.png" src="bg.png"><p>bg.png</p>', "", async (p) => css.get(p) ?? null);
+		assert.match(out, /\.bg\.png-icon \{ background: url\(data:image\/png;base64,QUJD\) \}/);
+		assert.match(out, /content: "bg\.png"/);
+		assert.match(out, /<img alt="bg\.png" src="data:image\/png;base64,QUJD">/);
+		assert.match(out, /<p>bg\.png<\/p>/);
+	});
+
+	it("two identical tags are both inlined, and a stylesheet holding a tag's text doesn't confuse it", async () => {
+		const css = new Map<string, Asset>([
+			["a.css", { text: '/* <img src="i.png"> */ p { color: red }' }],
+			["i.png", { data: "SQ==", mime: "image/png" }],
+		]);
+		const { html: out } = await inlineAssets('<link rel="stylesheet" href="a.css"><img src="i.png"><img src="i.png">', "", async (p) => css.get(p) ?? null);
+		assert.equal(out.match(/data:image\/png;base64,SQ==/g)?.length, 2);
+		assert.match(out, /\/\* <img src="i\.png"> \*\//);
 	});
 
 	it("never reads a path outside the root", async () => {

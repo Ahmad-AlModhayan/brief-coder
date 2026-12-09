@@ -20,6 +20,8 @@ export interface NodeMods {
 	fs: typeof import("fs");
 	path: typeof import("path");
 	os: typeof import("os");
+	http: typeof import("http");
+	net: typeof import("net");
 }
 
 let mods: NodeMods | null = null;
@@ -37,6 +39,8 @@ export async function loadNode(): Promise<NodeMods> {
 		fs: require("fs") as NodeMods["fs"],
 		path: require("path") as NodeMods["path"],
 		os: require("os") as NodeMods["os"],
+		http: require("http") as NodeMods["http"],
+		net: require("net") as NodeMods["net"],
 	};
 	/* eslint-enable @typescript-eslint/no-require-imports -- end of the desktop-only modules */
 	return mods;
@@ -47,7 +51,7 @@ export function node(): NodeMods {
 	return mods;
 }
 
-const isWin = (): boolean => process.platform === "win32";
+export const isWin = (): boolean => process.platform === "win32";
 
 // ---------- environment & executable discovery ----------
 
@@ -348,6 +352,14 @@ export interface ProcessRunOptions {
 const CACHE_DAYS = 14;
 const CACHE_DIR = "brief-coder-cache";
 let pruned = false;
+/** Temporary folders this Obsidian uses right now (a note's web root while it runs or serves): never pruned. */
+const liveTemp = new Set<string>();
+
+/** Marks a temporary folder as in use (`true`) or no longer (`false`), for pruneTemp. */
+export function holdTemp(dir: string, held: boolean): void {
+	if (held) liveTemp.add(dir);
+	else liveTemp.delete(dir);
+}
 
 /**
  * Once per Obsidian session, in the background: removes build caches nobody ran for CACHE_DAYS,
@@ -365,7 +377,8 @@ export async function pruneTemp(now = Date.now()): Promise<number> {
 	const tmp = os.tmpdir();
 	// "obsidian-coder-…" folders are from before the rename (1.0.x); they're cleaned up the same way.
 	for (const name of await fs.promises.readdir(tmp).catch(() => [] as string[])) {
-		if (/^(?:brief|obsidian)-coder-(?!cache$)/.test(name)) await rmIfOld(path.join(tmp, name), 24 * 3600_000);
+		const dir = path.join(tmp, name);
+		if (/^(?:brief|obsidian)-coder-(?!cache$)/.test(name) && !liveTemp.has(dir)) await rmIfOld(dir, 24 * 3600_000);
 	}
 	for (const cache of [CACHE_DIR, "obsidian-coder-cache"].map((d) => path.join(tmp, d))) {
 		for (const lang of await fs.promises.readdir(cache).catch(() => [] as string[])) {
