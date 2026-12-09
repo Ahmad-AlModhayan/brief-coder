@@ -28,6 +28,21 @@ export function parseNValues(raw: string | undefined): Array<number | null> | nu
 	return parts.map(Number);
 }
 
+/**
+ * `call=` becomes code, so it is held to one plain call with simple arguments (names, numbers,
+ * strings): `fun(5)`, `sum_to(n)`, `greet("Ann", 2)`. Nothing that could hide a second statement.
+ */
+export function validCall(call: string): boolean {
+	return /^[A-Za-z_]\w*\(\s*[-\w\s,."']*\)$/.test(call.trim());
+}
+
+/** What "Ask before running" shows for a Trace: the block, then the call and the n values that run with it. */
+export function traceConfirmCode(langId: string, code: string, call: string | undefined, values: ReadonlyArray<number | null>): string {
+	const comment = langId === "python" ? "#" : "//";
+	const extra = [call ? `${comment} call: ${call.trim()}` : "", values[0] !== null ? `${comment} n = ${values.join(", ")}` : ""].filter(Boolean);
+	return extra.length ? `${code}\n\n${extra.join("\n")}` : code;
+}
+
 /** Python: runs the block under sys.settrace from a driver, which saves the counts in bc-trace.json beside it. */
 export function pythonDriver(code: string, n: number | null, call?: string): string {
 	const src = call ? `${code}\n_bc_r = (${call})\nif _bc_r is not None: print(_bc_r)\n` : code;

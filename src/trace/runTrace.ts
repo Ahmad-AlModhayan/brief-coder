@@ -4,7 +4,7 @@ import type { LanguageDef } from "../languages";
 import { candidates, loadNode, resolveCommand, runEnv, startProcessRun } from "../run/process";
 import type { RunExit, RunSession } from "../run/session";
 import type { CoderSettings } from "../settings";
-import { TraceColumn, cTraceSource, gcovCandidates, jsDriver, jsLineCounts, parseGcov, pyLineCounts, pythonDriver } from "./trace";
+import { TraceColumn, cTraceSource, gcovCandidates, jsDriver, jsLineCounts, parseGcov, pyLineCounts, pythonDriver, validCall } from "./trace";
 
 export interface TraceOptions {
 	session: RunSession;
@@ -33,6 +33,7 @@ async function readJson(dir: string): Promise<unknown> {
 
 /** What to run for one value of n, and how to read its counts. */
 function plan(o: TraceOptions, n: number | null): Plan {
+	if (o.call !== undefined && !validCall(o.call)) throw new Error(t('call= takes one plain call, such as call="sum_to(n)": a name, then names, numbers or strings in parentheses.'));
 	const recipe = o.lang.process;
 	if (!recipe) throw new Error(t("Brief Coder can't run {lang} yet.", { lang: o.lang.name }));
 	if (o.lang.id === "python") {

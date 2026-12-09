@@ -266,6 +266,8 @@ const AR: Record<string, string> = {
 	Trace: "تتبّع",
 	"Count how many times each line runs": "عُدّ مرات تنفيذ كل سطر",
 	'n= takes up to 8 whole numbers, such as n="1,10,100".': 'يقبل n= حتى 8 أعداد صحيحة، مثل n="1,10,100".',
+	'call= takes one plain call, such as call="sum_to(n)": a name, then names, numbers or strings in parentheses.':
+		'يقبل call= استدعاءً واحدًا بسيطًا، مثل call="sum_to(n)": اسم، ثم أسماء أو أرقام أو نصوص بين قوسين.',
 	"In C, call= and n= are for blocks without their own main.": "في C، الخياران call= و n= للكتل التي ليس فيها main خاصة بها.",
 	"Trace for C needs gcov (it comes with gcc) or llvm-cov (with clang).": "التتبّع في C يحتاج gcov (يأتي مع gcc) أو llvm-cov (مع clang).",
 	"Each line's run count is in the block's gutter.": "عدد مرات تنفيذ كل سطر في هامش الكتلة.",

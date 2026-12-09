@@ -11,7 +11,7 @@ import { runPageHidden } from "./ui/pageFrame";
 import { SiteRegistry } from "./run/webroot";
 import { RunSession, SessionStore } from "./run/session";
 import { startTrace } from "./trace/runTrace";
-import { canTrace, parseNValues } from "./trace/trace";
+import { canTrace, parseNValues, traceConfirmCode, validCall } from "./trace/trace";
 import { moveNotebook, readTrustStore, revokeNotebook } from "./notebook/trust";
 import { CoderSettings, DEFAULT_SETTINGS, claimsNotebooks, mergeOpenExtensions, parseExtensionList } from "./settings";
 import { AgentChangesView, VIEW_TYPE_AGENT } from "./ui/agentView";
@@ -368,9 +368,14 @@ export default class CoderPlugin extends Plugin {
 			new Notice(t('n= takes up to 8 whole numbers, such as n="1,10,100".'));
 			return;
 		}
+		if (info.call !== undefined && !validCall(info.call)) {
+			new Notice(t('call= takes one plain call, such as call="sum_to(n)": a name, then names, numbers or strings in parentheses.'));
+			return;
+		}
 		this.starting.add(session);
 		try {
-			if (!(await this.confirmRun(lang.name, target.path, target.code))) return;
+			// The dialog shows all that runs: the block, and the call and n values added to it.
+			if (!(await this.confirmRun(lang.name, target.path, traceConfirmCode(lang.id, target.code, info.call, values)))) return;
 		} finally {
 			this.starting.delete(session);
 		}

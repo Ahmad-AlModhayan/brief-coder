@@ -10,7 +10,7 @@ import { detect } from "../src/run/process";
 import { RunSession } from "../src/run/session";
 import { DEFAULT_SETTINGS } from "../src/settings";
 import { startTrace } from "../src/trace/runTrace";
-import { canTrace, cTraceSource, gcovCandidates, gutterCells, jsLineCounts, parseGcov, parseNValues, pyLineCounts } from "../src/trace/trace";
+import { canTrace, cTraceSource, gcovCandidates, gutterCells, jsLineCounts, parseGcov, parseNValues, pyLineCounts, traceConfirmCode, validCall } from "../src/trace/trace";
 
 const settings = { ...DEFAULT_SETTINGS, commands: {} };
 
@@ -23,6 +23,31 @@ describe("parseNValues", () => {
 
 	it("refuses anything else", () => {
 		for (const bad of ["", "1.5", "a", "1,,2", "99999999999", "1,2,3,4,5,6,7,8,9"]) assert.equal(parseNValues(bad), null, bad);
+	});
+});
+
+describe("call= and Ask before running", () => {
+	it("takes one plain call with simple arguments", () => {
+		for (const ok of ["fun(5)", "sum_to(n)", ' greet("Ann", 2) ', "f()", "f(-1.5, x)"]) assert.ok(validCall(ok), ok);
+	});
+
+	it("refuses anything that could hide more code", () => {
+		const bad = ["f(1); system(\"rm -rf ~\")", "f(1)\nevil()", "f(g(1))", "f(1) || evil()", "{ evil(); }", "x = 1", "f(1);", "__import__('os').system('x')", "f(1)//"];
+		for (const b of bad) assert.ok(!validCall(b), b);
+	});
+
+	it("the dialog shows the call and the n values that run with the block", () => {
+		assert.equal(traceConfirmCode("c", "int sq(int x) { return x * x; }", "sq(n)", [1, 10]), "int sq(int x) { return x * x; }\n\n// call: sq(n)\n// n = 1, 10");
+		assert.equal(traceConfirmCode("python", "print(n)", undefined, [3]), "print(n)\n\n# n = 3");
+		assert.equal(traceConfirmCode("javascript", "x()", undefined, [null]), "x()");
+	});
+
+	it("a run refuses a call that isn't plain, whatever asked for it", async () => {
+		const session = new RunSession("trace|bad", 10_000);
+		await startTrace({ session, lang: languageById("c")!, code: "int f(int x) { return x; }", values: [null], call: "f(1); evil()", settings });
+		assert.equal(session.status, "failed");
+		assert.match(session.buffer.toString(), /call= takes one plain call/);
+		assert.equal(session.trace, null);
 	});
 });
 
