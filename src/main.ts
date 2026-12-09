@@ -5,7 +5,10 @@ import { LANGUAGES, languageForFence, normaliseFenceLanguage } from "./languages
 import { PredictRun } from "./predict/compare";
 import { predictRunOf } from "./predict/flow";
 import { ScoreStore, dropScore, moveScore, readScoreStore, scoreOf } from "./predict/walk";
-import { canRun, startRun } from "./run/runner";
+import { BlockContext, canRun, startRun } from "./run/runner";
+import { dirOf, fileReader, inlineAssets, locateBlock, pickPage, runsInPage, siteBlocks, siteFiles, usesWebRoot } from "./run/site";
+import { runPageHidden } from "./ui/pageFrame";
+import { SiteRegistry } from "./run/webroot";
 import { RunSession, SessionStore } from "./run/session";
 import { moveNotebook, readTrustStore, revokeNotebook } from "./notebook/trust";
 import { CoderSettings, DEFAULT_SETTINGS, claimsNotebooks, mergeOpenExtensions, parseExtensionList } from "./settings";
@@ -17,7 +20,7 @@ import { NotebookView, VIEW_TYPE_NOTEBOOK } from "./ui/notebookView";
 import { readingViewProcessor } from "./ui/readingView";
 import { mountRunBar } from "./ui/runBar";
 import { CoderSettingTab } from "./ui/settingsTab";
-import { blockAtLine, blockKeys, findFencedBlocks, parseFenceInfo } from "./util/fence";
+import { blockAtLine, blockKeys, findFencedBlocks, parseFenceInfo, safeWebPath } from "./util/fence";
 import { inFolders, parseFolders } from "./util/folders";
 
 export interface BlockTarget {
@@ -38,6 +41,7 @@ export interface RunRequest {
 	filePath?: string;
 	cwd?: string;
 	isBlock: boolean;
+	block?: BlockContext;
 }
 
 /** The plugin's ID before it was renamed to Brief Coder; its settings are imported once. */
@@ -46,6 +50,8 @@ const OLD_ID = "coder-studio";
 export default class CoderPlugin extends Plugin {
 	settings: CoderSettings = { ...DEFAULT_SETTINGS };
 	store = new SessionStore(() => this.settings.maxOutputKB * 1024);
+	/** One web root (and, for PHP, one server on 127.0.0.1) per note that has run something. */
+	sites = new SiteRegistry();
 	codeExtensions = new Set<string>();
 	/** Unmount functions of every bar on screen. */
 	private mounted = new Set<() => void>();
@@ -85,9 +91,13 @@ export default class CoderPlugin extends Plugin {
 		});
 		// New proposals are noticed when you come back to Obsidian: no timers or watchers while idle.
 		this.registerDomEvent(window, "focus", () => void this.checkAgentChanges());
+		// Servers end with Obsidian too: on quit, and when the window goes away.
+		this.registerEvent(this.app.workspace.on("quit", () => void this.sites.stopAll()));
+		this.registerDomEvent(window, "beforeunload", () => void this.sites.stopAll());
 	}
 
 	onunload(): void {
+		void this.sites.stopAll();
 		this.store.dispose();
 		for (const unmount of Array.from(this.mounted)) unmount();
 	}
@@ -245,9 +255,21 @@ export default class CoderPlugin extends Plugin {
 	}
 
 	/** Asks before a run when needed. `code` is shown in the dialog (code blocks; a code file is already on screen). */
-	async confirmRun(name: string, path: string, code?: string): Promise<boolean> {
+	async confirmRun(name: string, path: string, code?: string, otherFiles: readonly string[] = []): Promise<boolean> {
 		if (!this.needsConfirm(path)) return true;
-		return ask(this.app, t("Run this {lang} code?", { lang: name }), t("From {path}. It runs on your computer with your permissions. Only run code you trust.", { path }), t("Run"), code);
+		let text = t("From {path}. It runs on your computer with your permissions. Only run code you trust.", { path });
+		// The note's other file= blocks go into the web root too, and a page or include can run them.
+		if (otherFiles.length) text += ` ${t("The note's other file= blocks are written to its web root and can run too: {files}", { files: otherFiles.join(", ") })}`;
+		return ask(this.app, t("Run this {lang} code?", { lang: name }), text, t("Run"), code);
+	}
+
+	/** The note's `file=` blocks other than this one, for the dialog that asks before a run. */
+	private async otherFiles(target: BlockTarget): Promise<string[]> {
+		const text = await this.noteText(target.path);
+		if (text === null) return [];
+		const own = parseFenceInfo(target.info).file;
+		const mine = own ? safeWebPath(own) : null;
+		return siteFiles(siteBlocks(text)).files.map((f) => f.path).filter((p) => p !== mine);
 	}
 
 	async run(req: RunRequest): Promise<void> {
@@ -273,32 +295,78 @@ export default class CoderPlugin extends Plugin {
 			return;
 		}
 		const session = this.store.get(target.key);
-		// A second click while the first is still being confirmed or prepared is ignored.
-		if (session.running || this.starting.has(session)) return;
+		// A second click while the first is still being confirmed or prepared is ignored; a live page gives way to the new run.
+		if ((session.running && !session.handle?.live) || this.starting.has(session)) return;
+		const info = parseFenceInfo(target.info);
 		if (!confirmed) {
 			this.starting.add(session);
 			try {
-				confirmed = await this.confirmRun(lang.name, target.path, target.code);
+				const others = usesWebRoot(lang, info, target.code) ? await this.otherFiles(target) : [];
+				confirmed = await this.confirmRun(lang.name, target.path, target.code, others);
 			} finally {
 				this.starting.delete(session);
 			}
 			if (!confirmed) return;
 		}
+		if (info.file !== undefined && !safeWebPath(info.file)) {
+			new Notice(t('"{file}" isn\'t a path inside the note\'s web root: no "..", and no absolute paths.', { file: info.file }));
+			return;
+		}
+		const block = await this.blockContext(target, lang.inApp === "js" && runsInPage(info, target.code));
 		// The bar may have been redrawn while the user confirmed: run in the session it shows now.
-		await this.run({ session: this.store.get(target.key), lang, code: target.code, cwd: this.blockCwd(target.path), isBlock: true });
+		await this.run({ session: this.store.get(target.key), lang, code: target.code, cwd: this.blockCwd(target.path), isBlock: true, block });
+	}
+
+	/** The text of a note as it is now, unsaved edits included. */
+	private async noteText(path: string): Promise<string | null> {
+		for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+			const view = leaf.view;
+			if (view instanceof MarkdownView && view.file?.path === path) return view.getViewData();
+		}
+		const file = this.app.vault.getAbstractFileByPath(path);
+		return file instanceof TFile ? this.app.vault.cachedRead(file) : null;
+	}
+
+	/** What a block needs to know about its note: the web files, its own file, and the page DOM JavaScript works on. */
+	private async blockContext(target: BlockTarget, needsPage: boolean): Promise<BlockContext | undefined> {
+		const text = await this.noteText(target.path);
+		if (text === null) return undefined;
+		const blocks = siteBlocks(text);
+		const { files, refused } = siteFiles(blocks);
+		const info = parseFenceInfo(target.info);
+		// PHP files get their opening tag when a snippet has none, the way a lone PHP block does.
+		const prepared = files.map((f) => (f.lang === "php" ? { ...f, code: languageForFence("php")?.prepare?.(f.code) ?? f.code } : f));
+		let pageHtml = "";
+		if (needsPage) {
+			const page = pickPage(blocks, locateBlock(blocks, target), info.page);
+			const dir = (page?.info.file && safeWebPath(page.info.file)) || "";
+			pageHtml = page ? (await inlineAssets(page.code, dirOf(dir), fileReader(files))).html : "";
+		}
+		if (refused.length) new Notice(t('Not files of the web root (no "..", no absolute paths): {files}', { files: refused.join(", ") }));
+		return { noteKey: target.path, registry: this.sites, files: prepared, file: info.file ? safeWebPath(info.file) ?? undefined : undefined, info, pageHtml };
 	}
 
 	// ---------- predict ----------
 
 	/**
 	 * Runs a block in a private session for Predict, so the note's own output panel stays as it was.
-	 * There is no input box, so the program's stdin is closed. null: it didn't run (see predictRunOf).
+	 * The block knows its note the way Run does (file= includes, PHP pages, the page DOM JavaScript works
+	 * on). There is no input box, so a command-line program's stdin is closed. A JavaScript page runs in a
+	 * hidden frame until it has loaded. null: it didn't run (see predictRunOf).
 	 */
 	private runForPredict(target: BlockTarget): Promise<PredictRun | null> {
 		const lang = languageForFence(target.fence);
 		if (!lang || !canRun(lang, this.desktop)) return Promise.resolve(null);
 		return this.store.runPrivate(`predict|${target.key}`, async (session) => {
-			await startRun({ session, lang, code: target.code, cwd: this.blockCwd(target.path), isBlock: true, settings: this.settings, desktop: this.desktop, closeStdin: true });
+			const info = parseFenceInfo(target.info);
+			const block = info.file !== undefined && !safeWebPath(info.file) ? undefined : await this.blockContext(target, lang.inApp === "js" && runsInPage(info, target.code));
+			await startRun({ session, lang, code: target.code, cwd: this.blockCwd(target.path), isBlock: true, settings: this.settings, desktop: this.desktop, closeStdin: true, block });
+			const live = session.running ? session.handle : null;
+			if (live?.live && session.html !== null) {
+				await runPageHidden(activeDocument, session.html, (kind, text) => session.write(kind, text));
+				live.finish?.();
+				await live.done;
+			}
 			return predictRunOf(session);
 		});
 	}
@@ -347,6 +415,7 @@ export default class CoderPlugin extends Plugin {
 		const cleanup = mountRunBar(host, {
 			label: lang?.name ?? (normaliseFenceLanguage(target.fence) || "Code"),
 			title: info.title,
+			file: info.file,
 			runnable,
 			getCode: () => target.code,
 			session,
@@ -575,7 +644,10 @@ export default class CoderPlugin extends Plugin {
 			id: "stop-all",
 			name: t("Stop all running code"),
 			icon: "square",
-			callback: () => this.store.stopAll(), // also Predict's runs
+			callback: () => {
+				this.store.stopAll();
+				void this.sites.stopAll(); // PHP servers end too
+			},
 		});
 
 		this.addCommand({

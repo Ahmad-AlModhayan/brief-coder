@@ -6,6 +6,7 @@
  * the executable; the rest is prepended to the recipe's args. Candidates are tried in order and
  * the first one found on PATH wins. Users can override the command per language in settings.
  */
+import { isPhpPage } from "./run/site";
 
 export interface ProcessRecipe {
 	/** Interpreter/launcher candidates (POSIX). */
@@ -46,8 +47,6 @@ export interface LanguageDef {
 	process?: ProcessRecipe;
 	/** Runner that works inside Obsidian itself (desktop and mobile). */
 	inApp?: "js" | "html";
-	/** The run leaves a page (RunSession.html), not just printed text. Predict then offers to compare the raw HTML too. */
-	rendersPage?: boolean;
 	/** Rewrites a snippet into a runnable program (adds boilerplate such as `main`). */
 	prepare?: (code: string) => string;
 }
@@ -194,7 +193,6 @@ export const LANGUAGES: LanguageDef[] = [
 		aliases: ["html", "htm"],
 		extensions: ["html", "htm"],
 		inApp: "html",
-		rendersPage: true,
 	},
 	{
 		id: "shell",
@@ -374,9 +372,14 @@ export function languageForFence(raw: string): LanguageDef | undefined {
 	return byAlias.get(normaliseFenceLanguage(raw));
 }
 
-/** Whether a block with this fence leaves a page behind when it runs (see LanguageDef.rendersPage). */
-export function rendersPage(fence: string): boolean {
-	return languageForFence(fence)?.rendersPage === true;
+/**
+ * Whether a block leaves a page behind when it runs (RunSession.html), not just printed text; Predict
+ * then offers to compare the raw HTML too. HTML always does; PHP does when the block is a page (it
+ * doesn't read typed input or its arguments, see isPhpPage).
+ */
+export function rendersPage(fence: string, code = ""): boolean {
+	const id = languageForFence(fence)?.id;
+	return id === "html" || (id === "php" && isPhpPage(code));
 }
 
 export function languageForExtension(ext: string): LanguageDef | undefined {

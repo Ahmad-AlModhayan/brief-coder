@@ -136,10 +136,12 @@ describe("snippet helpers", () => {
 describe("languages that render a page", () => {
 	it("HTML does, whichever way the fence spells it, and a language that prints text does not", () => {
 		for (const fence of ["html", "HTM", "htm"]) assert.equal(rendersPage(fence), true, fence);
-		for (const fence of ["python", "php", "js", "sql", "nonsense", ""]) assert.equal(rendersPage(fence), false, fence);
+		for (const fence of ["python", "js", "sql", "nonsense", ""]) assert.equal(rendersPage(fence, "print(1)"), false, fence);
 	});
-	it("is a flag on the language, so another language only has to set it", () => {
-		assert.equal(languageById("html")?.rendersPage, true);
-		assert.deepEqual(LANGUAGES.filter((l) => l.rendersPage).map((l) => l.id), ["html"]);
+	it("PHP does when the block is a page, and not when it reads typed input or its arguments", () => {
+		assert.equal(rendersPage("php", "<h1><?= 1 + 1 ?></h1>"), true);
+		assert.equal(rendersPage("PHP", "echo $_GET['q'];"), true);
+		assert.equal(rendersPage("php", "$n = readline('n: ');"), false);
+		assert.equal(rendersPage("php", "echo $argv[1];"), false);
 	});
 });

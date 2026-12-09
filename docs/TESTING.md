@@ -72,6 +72,29 @@ through the Chrome DevTools protocol: it clicked the real buttons, read the real
 5. `import()` of Node's built-in modules doesn't resolve in Obsidian's renderer, so every desktop run failed. Unit tests
    can't see this, because they run under Node. It's back to a guarded `require()`.
 
+### Notes as sites: manual checks for the next run in Obsidian
+
+The unit and integration tests cover these paths under Node (PHP's built-in server and a headless browser for the
+page frame). These checks are for the next release run inside Obsidian; they haven't been run there yet.
+
+| Check | Expected |
+|---|---|
+| PHP block marked `file="save.php"`, Run | Page rendered in the output, **Source** shows the HTML, **Request** panel opens |
+| PHP page that sleeps, then the bar's **Stop** | Run ends at once as Stopped; the port no longer answers |
+| Time limit set to 2 s, a PHP page that sleeps 10 s | Stopped after 2 s, server gone |
+| `curl http://127.0.0.1:<port>/save.php` from a terminal while the page is up | `403 Forbidden`; the note's CSS file still loads |
+| Form in an HTML block that posts to `save.php` (same note) | The PHP page's answer replaces the HTML page |
+| HTML block linking `css/store.css` from a `file=` block | The style applies |
+| JavaScript block with `prompt()` at the top | The input box asks; the page runs again with the answer |
+| JavaScript page with a button whose click handler calls `prompt()` | The frame's own dialog; the click isn't lost |
+| JavaScript page left open past the time limit | Still live; **Run** again replaces it |
+| HTML block with `alert()` and `prompt()` | Real dialogs, as before this feature |
+| Vault `.html` file with `prompt()` in Preview | A real dialog; the view doesn't freeze |
+| Vault `.html` file linking an image over 5 MB | One notice names the file left out |
+| Request panel in a popout window | Builds and sends |
+| **Predict** on a PHP page and on a DOM JavaScript block | The page's text (and Source for PHP) is compared; the note's panels are untouched |
+| Note outside trusted folders, PHP block with other `file=` blocks | The dialog lists the other files |
+
 ## 4. Not verified
 
 - **macOS, Linux, iOS and Android hardware.** Only Windows was run here. Mobile was checked with Obsidian's mobile

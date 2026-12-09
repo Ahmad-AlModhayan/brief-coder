@@ -21,21 +21,40 @@ export interface FenceInfo {
 	lang: string;
 	title?: string;
 	noRun: boolean;
+	/** `file="save.php"`: the path this block has in the note's web root (not yet checked: see safeWebPath). */
+	file?: string;
+	/** `page="index.html"` (or a bare `page`): JavaScript runs in a page frame; the value names the HTML block to use. */
+	page?: string;
+	/** `page` or `worker` in the fence overrides the guess about where JavaScript runs. */
+	mode?: "page" | "worker";
 }
 
 const OPEN_RE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+/** Like OPEN_RE, with any blockquote/callout markers (`> `) in front. */
+const QUOTED_OPEN_RE = /^((?:[ \t]*>)*[ \t]*)(`{3,}|~{3,})(.*)$/;
+const QUOTE_MARK = /^[ \t]*>[ \t]?/;
 
-/** Finds top-level (or list-nested) fenced code blocks. Blocks inside blockquotes/callouts are skipped. */
-export function findFencedBlocks(lines: readonly string[]): FencedBlock[] {
+/**
+ * Finds top-level (or list-nested) fenced code blocks. Blocks inside blockquotes/callouts are skipped,
+ * unless `quoted` is set (used to collect a note's web files, which may sit in a callout).
+ */
+export function findFencedBlocks(lines: readonly string[], quoted = false): FencedBlock[] {
 	const blocks: FencedBlock[] = [];
 	let i = 0;
 	while (i < lines.length) {
-		const m = OPEN_RE.exec(lines[i]);
+		const m = (quoted ? QUOTED_OPEN_RE : OPEN_RE).exec(lines[i]);
 		if (!m) {
 			i++;
 			continue;
 		}
-		const [, indent, fence, rest] = m;
+		const [, prefix, fence, rest] = m;
+		const depth = (prefix.match(/>/g) ?? []).length;
+		const indent = prefix.replace(/>[ \t]?/g, "");
+		const unquote = (l: string): string => {
+			let out = l;
+			for (let d = 0; d < depth; d++) out = out.replace(QUOTE_MARK, "");
+			return out;
+		};
 		const fenceChar = fence[0];
 		if (fenceChar === "`" && rest.includes("`")) {
 			// Not a valid backtick fence (inline code like ```foo```).
@@ -46,10 +65,10 @@ export function findFencedBlocks(lines: readonly string[]): FencedBlock[] {
 		const lang = info.split(/\s+/)[0] ?? "";
 		const closeRe = new RegExp(`^[ \\t]*${fenceChar === "`" ? "`" : "~"}{${fence.length},}[ \\t]*$`);
 		let j = i + 1;
-		while (j < lines.length && !closeRe.test(lines[j])) j++;
+		while (j < lines.length && !closeRe.test(unquote(lines[j]))) j++;
 		const closed = j < lines.length;
 		const body = lines.slice(i + 1, closed ? j : lines.length);
-		const code = body.map((l) => stripIndent(l, indent)).join("\n");
+		const code = body.map((l) => stripIndent(unquote(l), indent)).join("\n");
 		blocks.push({ startLine: i, endLine: closed ? j : lines.length - 1, closed, lang, info, code });
 		i = closed ? j + 1 : lines.length;
 	}
@@ -71,11 +90,37 @@ export function parseFenceInfo(info: string): FenceInfo {
 	const lang = (cleaned.split(/\s+/)[0] ?? "").replace(/^\./, "");
 	const titleMatch = /\btitle\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|(\S+))/i.exec(cleaned);
 	const noRun = /(^|\s)(no-?run|norun=true)(\s|$)/i.test(cleaned);
-	return {
-		lang,
-		title: titleMatch ? titleMatch[1] ?? titleMatch[2] ?? titleMatch[3] : undefined,
-		noRun,
-	};
+	const attrs = fenceAttributes(cleaned);
+	const page = attrs.get("page");
+	const result: FenceInfo = { lang, title: titleMatch ? titleMatch[1] ?? titleMatch[2] ?? titleMatch[3] : undefined, noRun };
+	if (attrs.get("file")) result.file = attrs.get("file");
+	if (page) result.page = page;
+	if (page !== undefined) result.mode = "page";
+	else if (attrs.has("worker")) result.mode = "worker";
+	return result;
+}
+
+/** `key=value`, `key="a b"` and bare words after the language, as written. Quoted values keep their spaces. */
+function fenceAttributes(cleaned: string): Map<string, string> {
+	const out = new Map<string, string>();
+	const rest = cleaned.replace(/^\S+\s*/, "");
+	for (const m of rest.matchAll(/([A-Za-z][\w-]*)(?:\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/g)) {
+		const key = m[1].toLowerCase();
+		if (!out.has(key)) out.set(key, m[2] ?? m[3] ?? m[4] ?? "");
+	}
+	return out;
+}
+
+/**
+ * A file path inside a note's web root, or null when it isn't safe: absolute (`/etc`, `C:\x`), going
+ * up (`..`), empty, or with characters no file name can hold. Always forward slashes.
+ */
+export function safeWebPath(raw: string): string | null {
+	const p = raw.trim().replace(/\\/g, "/");
+	if (!p || p.length > 200 || /[\0-\x1f<>:"|?*]/.test(p) || p.startsWith("/") || p.endsWith("/")) return null;
+	const parts = p.split("/").filter((s) => s !== "" && s !== ".");
+	if (!parts.length || parts.some((s) => s === ".." || /[. ]$/.test(s))) return null;
+	return parts.join("/");
 }
 
 /** 32-bit FNV-1a hash as hex; fast and stable for block identity. */

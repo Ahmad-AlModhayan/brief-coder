@@ -184,6 +184,18 @@ export class CoderSettingTab extends PluginSettingTab {
 				heading: t("Code files"),
 				rows: [
 					{
+						name: t("HTML files open in"),
+						desc: t("Preview shows the page rendered, with a Source button to edit it. Scripts in a page outside your trusted folders wait until you allow them."),
+						build: (row) =>
+							row.addDropdown((d) =>
+								d
+									.addOption("preview", t("Preview"))
+									.addOption("source", t("Source"))
+									.setValue(s.htmlOpenIn)
+									.onChange(async (v) => this.save({ htmlOpenIn: v as "preview" | "source" })),
+							),
+					},
+					{
 						name: t("Open these file types in Brief Coder"),
 						desc: t("Comma-separated extensions. Reload Obsidian after changing this list."),
 						build: (row) =>

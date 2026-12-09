@@ -15,11 +15,13 @@ import { expandArgs, quoteForCmd, splitCommandLine, stripAnsi } from "../util/te
 type ChildProcess = import("child_process").ChildProcess;
 type SpawnOptions = import("child_process").SpawnOptions;
 
-interface NodeMods {
+export interface NodeMods {
 	cp: typeof import("child_process");
 	fs: typeof import("fs");
 	path: typeof import("path");
 	os: typeof import("os");
+	http: typeof import("http");
+	net: typeof import("net");
 }
 
 let mods: NodeMods | null = null;
@@ -29,7 +31,7 @@ let mods: NodeMods | null = null;
  * It has to be require(): esbuild leaves import() of a built-in as a real ES-module import, which
  * Obsidian's renderer can't resolve ("Failed to resolve module specifier 'child_process'").
  */
-async function loadNode(): Promise<NodeMods> {
+export async function loadNode(): Promise<NodeMods> {
 	if (!Platform.isDesktop) throw new Error(t("Running programs needs Obsidian for desktop."));
 	/* eslint-disable @typescript-eslint/no-require-imports -- desktop-only modules, loaded on first run (see above) */
 	mods ??= {
@@ -37,17 +39,19 @@ async function loadNode(): Promise<NodeMods> {
 		fs: require("fs") as NodeMods["fs"],
 		path: require("path") as NodeMods["path"],
 		os: require("os") as NodeMods["os"],
+		http: require("http") as NodeMods["http"],
+		net: require("net") as NodeMods["net"],
 	};
 	/* eslint-enable @typescript-eslint/no-require-imports -- end of the desktop-only modules */
 	return mods;
 }
 
-function node(): NodeMods {
+export function node(): NodeMods {
 	if (!mods) throw new Error(t("Running programs needs Obsidian for desktop."));
 	return mods;
 }
 
-const isWin = (): boolean => process.platform === "win32";
+export const isWin = (): boolean => process.platform === "win32";
 
 // ---------- environment & executable discovery ----------
 
@@ -244,7 +248,7 @@ export async function detect(lang: LanguageDef, settings: CoderSettings): Promis
 
 // ---------- running ----------
 
-function spawnSmart(exe: string, args: string[], opts: SpawnOptions): ChildProcess {
+export function spawnSmart(exe: string, args: string[], opts: SpawnOptions): ChildProcess {
 	const { cp } = node();
 	if (isWin() && /\.(cmd|bat)$/i.test(exe)) {
 		// Node refuses to spawn .cmd/.bat directly; go through cmd.exe with careful quoting.
@@ -254,7 +258,7 @@ function spawnSmart(exe: string, args: string[], opts: SpawnOptions): ChildProce
 	return cp.spawn(exe, args, opts);
 }
 
-function killTree(child: ChildProcess): void {
+export function killTree(child: ChildProcess): void {
 	const pid = child.pid;
 	if (!pid) return;
 	if (isWin()) {
@@ -290,7 +294,7 @@ function notFoundMessage(lang: LanguageDef, tried: readonly string[]): string {
 	);
 }
 
-function describeSpawnError(e: NodeJS.ErrnoException, exe: string): string {
+export function describeSpawnError(e: NodeJS.ErrnoException, exe: string): string {
 	if (e.code === "ENOENT") return `Couldn't start ${exe}: not found.`;
 	if (e.code === "EACCES") return `Couldn't start ${exe}: permission denied.`;
 	return `Couldn't start ${exe}: ${e.message}`;
@@ -348,6 +352,14 @@ export interface ProcessRunOptions {
 const CACHE_DAYS = 14;
 const CACHE_DIR = "brief-coder-cache";
 let pruned = false;
+/** Temporary folders this Obsidian uses right now (a note's web root while it runs or serves): never pruned. */
+const liveTemp = new Set<string>();
+
+/** Marks a temporary folder as in use (`true`) or no longer (`false`), for pruneTemp. */
+export function holdTemp(dir: string, held: boolean): void {
+	if (held) liveTemp.add(dir);
+	else liveTemp.delete(dir);
+}
 
 /**
  * Once per Obsidian session, in the background: removes build caches nobody ran for CACHE_DAYS,
@@ -365,7 +377,8 @@ export async function pruneTemp(now = Date.now()): Promise<number> {
 	const tmp = os.tmpdir();
 	// "obsidian-coder-…" folders are from before the rename (1.0.x); they're cleaned up the same way.
 	for (const name of await fs.promises.readdir(tmp).catch(() => [] as string[])) {
-		if (/^(?:brief|obsidian)-coder-(?!cache$)/.test(name)) await rmIfOld(path.join(tmp, name), 24 * 3600_000);
+		const dir = path.join(tmp, name);
+		if (/^(?:brief|obsidian)-coder-(?!cache$)/.test(name) && !liveTemp.has(dir)) await rmIfOld(dir, 24 * 3600_000);
 	}
 	for (const cache of [CACHE_DIR, "obsidian-coder-cache"].map((d) => path.join(tmp, d))) {
 		for (const lang of await fs.promises.readdir(cache).catch(() => [] as string[])) {

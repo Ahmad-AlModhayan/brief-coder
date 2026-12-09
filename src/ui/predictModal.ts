@@ -78,7 +78,7 @@ export class PredictModal extends Modal {
 			attr: { rows: "5", placeholder: t("Type the output you expect, line by line"), "aria-label": t("What will it print?"), spellcheck: "false", dir: "auto" },
 		});
 		new Setting(root).setName(t("Ignore whitespace differences")).addToggle((tg) => tg.setValue(this.ignoreWhitespace).onChange((v) => (this.ignoreWhitespace = v)));
-		if (rendersPage(target.fence)) {
+		if (rendersPage(target.fence, target.code)) {
 			new Setting(root).setName(t("Compare the raw HTML source")).addToggle((tg) => tg.setValue(this.sourceMode).onChange((v) => (this.sourceMode = v)));
 		}
 		const status = root.createDiv({ cls: "coder-predict-status", attr: { role: "status", "aria-live": "polite" } });

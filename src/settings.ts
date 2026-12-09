@@ -20,6 +20,8 @@ export interface CoderSettings {
 	blockWorkingDir: "note" | "temp";
 	/** How JavaScript runs on desktop: auto (Node.js if installed), node, or in-app (sandboxed worker). */
 	jsRuntime: "auto" | "node" | "in-app";
+	/** HTML files (.html, .htm) open rendered (Preview) or in the editor (Source). */
+	htmlOpenIn: "preview" | "source";
 	/** File extensions opened in the Coder editor (comma-separated, no dots). */
 	openExtensions: string;
 	/** Every default type this list has been given, so a type the user removed isn't added back. */
@@ -52,6 +54,7 @@ export const DEFAULT_SETTINGS: CoderSettings = {
 	maxOutputKB: 200,
 	blockWorkingDir: "note",
 	jsRuntime: "auto",
+	htmlOpenIn: "preview",
 	openExtensions: DEFAULT_CODE_EXTENSIONS.join(", "),
 	offeredExtensions: DEFAULT_CODE_EXTENSIONS,
 	editorLineNumbers: true,
