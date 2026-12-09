@@ -91,6 +91,8 @@ describe("cTraceSource", () => {
 		const [prefix, body] = src.split('#line 1 "main.c"\n');
 		assert.ok(prefix.includes("#include <stdio.h>") && prefix.includes("#include <math.h>"), prefix);
 		assert.match(prefix, /int main\(void\) \{\nint n = 4;\n\{/);
+		// main's own first lines sit past the block's 4 lines, so they never add to a block line.
+		assert.match(prefix, /#line 5 "main.c"\nint main/);
 		// The block's lines keep their numbers: the #include line is blanked in place.
 		assert.deepEqual(body.split("\n").slice(0, 4), ["", "int s = 0;", "for (int i = 0; i < n; i++) s += i;", 'printf("%d\\n", s);']);
 	});

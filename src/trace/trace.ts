@@ -145,7 +145,9 @@ export function cTraceSource(code: string, call?: string, n: number | null = nul
 	const heads = lines.filter(head);
 	const stdio = heads.some((l) => /<stdio\.h>/.test(l)) ? "" : "#include <stdio.h>\n";
 	const body = lines.map((l) => (head(l) ? "" : l)).join("\n");
-	return `${stdio}${heads.join("\n")}\n${WRAPPER}\nint main(void) {\n${nDecl}{\n#line 1 "main.c"\n${body}\n${WRAPPER}\n}\nreturn 0;\n}\n`;
+	// main's own lines are numbered past the block's end, in main.c itself: gcov counts a line only for a
+	// block that starts in the same file, and the block's first statements share main's first block.
+	return `${stdio}${heads.join("\n")}\n#line ${lines.length + 1} "main.c"\nint main(void) {\n${nDecl}{\n#line 1 "main.c"\n${body}\n}\nreturn 0;\n}\n`;
 }
 
 /** gcov that reads what this compiler wrote: gcc-13 → gcov-13, clang → llvm-cov gcov. */
