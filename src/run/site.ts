@@ -1,0 +1,172 @@
+/**
+ * A note as a site (pure, unit-tested): which blocks are files of the note's web root, which HTML a
+ * JavaScript block works on, where JavaScript should run, and how a page's relative CSS, scripts and
+ * images are found. No DOM, no Node, no Obsidian here.
+ */
+import { FenceInfo, findFencedBlocks, parseFenceInfo, safeWebPath } from "../util/fence";
+
+export interface SiteBlock {
+	/** Position among all blocks of the note, callouts included. */
+	index: number;
+	lang: string;
+	info: FenceInfo;
+	code: string;
+}
+
+/** Every fenced block of the note, also those in lists and callouts. */
+export function siteBlocks(text: string): SiteBlock[] {
+	return findFencedBlocks(text.split("\n"), true)
+		.filter((b) => b.closed)
+		.map((b, index) => ({ index, lang: b.lang.toLowerCase(), info: parseFenceInfo(b.info), code: b.code }));
+}
+
+export interface SiteFile {
+	/** Safe path inside the web root. */
+	path: string;
+	lang: string;
+	code: string;
+}
+
+/** The files of the web root: blocks marked `file=`. A later block with the same path replaces an earlier one. */
+export function siteFiles(blocks: readonly SiteBlock[]): { files: SiteFile[]; refused: string[] } {
+	const files = new Map<string, SiteFile>();
+	const refused: string[] = [];
+	for (const b of blocks) {
+		if (b.info.file === undefined) continue;
+		const path = safeWebPath(b.info.file);
+		if (!path) refused.push(b.info.file);
+		else files.set(path.toLowerCase(), { path, lang: b.lang, code: b.code });
+	}
+	return { files: Array.from(files.values()), refused };
+}
+
+/** The block a Run click belongs to. Identical blocks are told apart by the order number in the key, when it has one. */
+export function locateBlock(blocks: readonly SiteBlock[], target: { fence: string; code: string; key?: string }): number {
+	const same = blocks.filter((b) => b.lang === target.fence.toLowerCase().trim() && b.code === target.code);
+	if (!same.length) return -1;
+	const n = /\|(\d+)$/.exec(target.key ?? "");
+	return (same[n ? Math.min(Number(n[1]), same.length - 1) : 0]).index;
+}
+
+const HTML_LANGS = new Set(["html", "htm"]);
+
+/** The page a JavaScript block works on: the block `page="…"` names, else the nearest HTML block above, else none. */
+export function pickPage(blocks: readonly SiteBlock[], index: number, name?: string): SiteBlock | undefined {
+	const html = blocks.filter((b) => HTML_LANGS.has(b.lang));
+	if (name) {
+		const wanted = (safeWebPath(name) ?? name).toLowerCase();
+		const hit = html.find((b) => (b.info.file && (safeWebPath(b.info.file) ?? b.info.file).toLowerCase() === wanted) || b.info.title?.toLowerCase() === wanted);
+		if (hit) return hit;
+	}
+	return [...html].reverse().find((b) => b.index < index);
+}
+
+/** The code with comments and string contents blanked, so `"document"` in a message doesn't count. */
+function stripped(code: string): string {
+	return code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`/g, " ");
+}
+
+/** JavaScript that touches the page: it can't run in the worker, which has no `document`. */
+export function usesDom(code: string): boolean {
+	return /(?<![.\w$])(?:document|window|alert|prompt|confirm)\b/.test(stripped(code));
+}
+
+/** Where a JavaScript block runs: the fence's `page` / `worker` wins, otherwise by what the code uses. */
+export function runsInPage(info: FenceInfo, code: string): boolean {
+	return info.mode ? info.mode === "page" : usesDom(code);
+}
+
+/** PHP that waits for typed input is a command-line program, not a page. */
+export function isPhpPage(code: string): boolean {
+	return !/\b(?:STDIN|readline|fgets\s*\(\s*STDIN|\$argv|\$argc)\b|php:\/\/stdin/i.test(code);
+}
+
+// ---------- relative files in a page ----------
+
+/** A path inside the root (web root or vault) that `href` points to from the folder `baseDir`, or null for URLs and paths that leave the root. */
+export function resolveRelative(baseDir: string, href: string): string | null {
+	const clean = href.trim().split(/[?#]/)[0].replace(/\\/g, "/");
+	if (!clean || /^[a-z][a-z0-9+.-]*:/i.test(clean) || clean.startsWith("//")) return null;
+	const parts: string[] = clean.startsWith("/") ? [] : baseDir.split("/").filter(Boolean);
+	for (const seg of clean.split("/")) {
+		if (seg === "" || seg === ".") continue;
+		if (seg === "..") {
+			if (!parts.length) return null;
+			parts.pop();
+		} else parts.push(seg);
+	}
+	return parts.length ? parts.join("/") : null;
+}
+
+export type Asset = { text: string } | { data: string; mime: string };
+
+const MIME: Record<string, string> = {
+	png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
+	ico: "image/x-icon", avif: "image/avif", woff: "font/woff", woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf",
+};
+
+export function mimeFor(path: string): string {
+	return MIME[path.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
+}
+
+const dirOf = (p: string): string => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+const attr = (tag: string, name: string): string | undefined => new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag)?.slice(1).find((x) => x !== undefined);
+const dataUrl = (a: { data: string; mime: string }): string => `data:${a.mime};base64,${a.data}`;
+/** Text goes inside <style>/<script>, where `</style>` would end it early. */
+const safeInline = (text: string, tag: string): string => text.replace(new RegExp(`</(${tag})`, "gi"), "<\\/$1");
+
+/**
+ * Puts a page's relative stylesheets, scripts and images inside the page, read through `read` (a path
+ * inside the root → its content, or null when there is none). The page then needs no server and no
+ * base address, and a file outside the root can't be named. Files a page links twice are read once.
+ */
+export async function inlineAssets(html: string, baseDir: string, read: (path: string) => Promise<Asset | null>): Promise<{ html: string; used: string[] }> {
+	const used = new Set<string>();
+	const cache = new Map<string, Promise<Asset | null>>();
+	const get = (from: string, href: string): Promise<{ path: string; asset: Asset } | null> => {
+		const path = resolveRelative(from, href);
+		if (!path) return Promise.resolve(null);
+		let p = cache.get(path);
+		if (!p) cache.set(path, (p = read(path).catch(() => null)));
+		return p.then((asset) => (asset ? (used.add(path), { path, asset }) : null));
+	};
+	const css = async (text: string, from: string): Promise<string> => {
+		const urls = Array.from(new Set(Array.from(text.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)"'\s]+))\s*\)/gi), (m) => m[1] ?? m[2] ?? m[3])));
+		let out = text;
+		for (const u of urls) {
+			const hit = await get(from, u);
+			if (hit && "data" in hit.asset) out = out.split(u).join(dataUrl(hit.asset));
+		}
+		return out;
+	};
+	const replacements: Array<[string, string]> = [];
+	for (const m of html.matchAll(/<link\b[^>]*>|<script\b[^>]*\bsrc\s*=[^>]*>\s*<\/script\s*>|<img\b[^>]*>/gi)) {
+		const tag = m[0];
+		const kind = tag.slice(1, 5).toLowerCase();
+		if (kind === "link") {
+			const href = attr(tag, "href");
+			if (!href || !/stylesheet/i.test(attr(tag, "rel") ?? "")) continue;
+			const hit = await get(baseDir, href);
+			if (hit && "text" in hit.asset) replacements.push([tag, `<style>${safeInline(await css(hit.asset.text, dirOf(hit.path)), "style")}</style>`]);
+		} else if (kind === "scri") {
+			const src = attr(tag, "src");
+			const hit = src ? await get(baseDir, src) : null;
+			const open = /^<script\b[^>]*>/i.exec(tag)?.[0] ?? "<script>";
+			if (hit && "text" in hit.asset) replacements.push([tag, `${open.replace(/\s+src\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, "")}${safeInline(hit.asset.text, "script")}</script>`]);
+		} else {
+			const src = attr(tag, "src");
+			const hit = src ? await get(baseDir, src) : null;
+			if (src && hit && "data" in hit.asset) replacements.push([tag, tag.replace(src, dataUrl(hit.asset))]);
+		}
+	}
+	let out = html;
+	for (const [from, to] of replacements) out = out.replace(from, () => to);
+	return { html: out, used: Array.from(used) };
+}
+
+/** The HTML a JavaScript block runs against: the page, with the block's code run as a script at the end of the body. */
+export function pageWithScript(page: string, code: string): string {
+	const script = `<script>\n${safeInline(code, "script")}\n</script>`;
+	const body = /<\/body\s*>/i.exec(page);
+	return body ? page.slice(0, body.index) + script + page.slice(body.index) : page + script;
+}

@@ -1,0 +1,173 @@
+import { strict as assert } from "node:assert";
+import { describe, it } from "node:test";
+import { Asset, inlineAssets, isPhpPage, locateBlock, mimeFor, pageWithScript, pickPage, resolveRelative, runsInPage, siteBlocks, siteFiles, usesDom } from "../src/run/site";
+import { findFencedBlocks, parseFenceInfo, safeWebPath } from "../src/util/fence";
+
+describe("file= in fences", () => {
+	it("is read from the info string, quoted or not", () => {
+		assert.equal(parseFenceInfo('php file="save.php"').file, "save.php");
+		assert.equal(parseFenceInfo("php file=css/store.css").file, "css/store.css");
+		assert.equal(parseFenceInfo("{php file='a b/c.php' norun}").file, "a b/c.php");
+		assert.equal(parseFenceInfo('php title="file=x.php"').file, undefined);
+		assert.equal(parseFenceInfo("python").file, undefined);
+	});
+
+	it("page and worker options", () => {
+		assert.deepEqual([parseFenceInfo("js page").mode, parseFenceInfo("js page").page], ["page", undefined]);
+		assert.deepEqual([parseFenceInfo('js page="index.html"').mode, parseFenceInfo('js page="index.html"').page], ["page", "index.html"]);
+		assert.equal(parseFenceInfo("js worker").mode, "worker");
+		assert.equal(parseFenceInfo("js").mode, undefined);
+	});
+
+	it("refuses .., absolute and drive paths; allows nested folders", () => {
+		for (const bad of ["../x.php", "a/../../x.php", "/etc/passwd", "C:\\x.php", "c:/x", "a/b/", "", "  ", "..", "a/..", "x\0.php", "a<b>.php", "dir /a.php"]) {
+			assert.equal(safeWebPath(bad), null, bad);
+		}
+		assert.equal(safeWebPath("save.php"), "save.php");
+		assert.equal(safeWebPath("public/css\\store.css"), "public/css/store.css");
+		assert.equal(safeWebPath("./a//b.php"), "a/b.php");
+		assert.equal(safeWebPath("ShoppingCart.class.php"), "ShoppingCart.class.php");
+	});
+});
+
+const NOTE = [
+	"# Store",
+	"```html file=\"index.html\"",
+	'<link rel="stylesheet" href="css/store.css"><ul id="l"></ul>',
+	"```",
+	"- step",
+	"    ```php file=\"save.php\"",
+	"    <?php echo 1;",
+	"    ```",
+	"> [!example] Styles",
+	"> ```css file=\"css/store.css\"",
+	"> ul { color: red }",
+	"> ```",
+	"```js",
+	"document.getElementById('l')",
+	"```",
+	'```php file="../evil.php"',
+	"x",
+	"```",
+].join("\n");
+
+describe("collecting a note's files", () => {
+	it("finds marked blocks in lists and callouts, nested folders included", () => {
+		const { files, refused } = siteFiles(siteBlocks(NOTE));
+		assert.deepEqual(files.map((f) => [f.path, f.lang, f.code]), [
+			["index.html", "html", '<link rel="stylesheet" href="css/store.css"><ul id="l"></ul>'],
+			["save.php", "php", "<?php echo 1;"],
+			["css/store.css", "css", "ul { color: red }"],
+		]);
+		assert.deepEqual(refused, ["../evil.php"]);
+	});
+
+	it("keeps callouts out of the normal scan (bars) but not out of the web files", () => {
+		assert.equal(findFencedBlocks(NOTE.split("\n")).length, 4);
+		assert.equal(findFencedBlocks(NOTE.split("\n"), true).length, 5);
+	});
+
+	it("a later block with the same path replaces the earlier one", () => {
+		const { files } = siteFiles(siteBlocks('```php file="a.php"\n1\n```\n```php file="A.php"\n2\n```'));
+		assert.deepEqual(files.map((f) => f.code), ["2"]);
+	});
+
+	it("ignores unclosed blocks and blocks without file=", () => {
+		assert.deepEqual(siteFiles(siteBlocks('```php\n1\n```\n```php file="b.php"\n2')).files, []);
+	});
+
+	it("finds which block a Run click belongs to", () => {
+		const blocks = siteBlocks("```js\nx\n```\n```js\nx\n```\n```py\ny\n```");
+		assert.equal(locateBlock(blocks, { fence: "js", code: "x", key: "n|js|abc|1" }), 1);
+		assert.equal(locateBlock(blocks, { fence: "js", code: "x", key: "n|js|abc|dom" }), 0);
+		assert.equal(locateBlock(blocks, { fence: "py", code: "y" }), 2);
+		assert.equal(locateBlock(blocks, { fence: "py", code: "nope" }), -1);
+	});
+});
+
+describe("which page a script works on", () => {
+	const blocks = siteBlocks('```html\n<p>first</p>\n```\n```html file="shop.html"\n<p>shop</p>\n```\n```js\n1\n```\n```html title="Later"\n<p>later</p>\n```');
+	it("the block page= names", () => {
+		assert.equal(pickPage(blocks, 2, "shop.html")?.code, "<p>shop</p>");
+		assert.equal(pickPage(blocks, 2, "Later")?.code, "<p>later</p>");
+	});
+	it("else the nearest HTML block above", () => {
+		assert.equal(pickPage(blocks, 2)?.code, "<p>shop</p>");
+		assert.equal(pickPage(blocks, 1)?.code, "<p>first</p>");
+	});
+	it("else a blank page", () => {
+		assert.equal(pickPage(blocks, 0), undefined);
+		assert.equal(pickPage(blocks, 2, "missing.html")?.code, "<p>shop</p>");
+	});
+	it("puts the script at the end of the body", () => {
+		assert.match(pageWithScript("<body><p>x</p></body>", "a()"), /<p>x<\/p><script>\na\(\)\n<\/script><\/body>$/);
+		assert.match(pageWithScript("<p>x</p>", "a()"), /<p>x<\/p><script>/);
+		assert.ok(!pageWithScript("", 'x = "</script>"').slice(8).includes("</script>\n</script>"));
+	});
+});
+
+describe("DOM detection", () => {
+	it("document, window, alert, prompt and confirm send JavaScript to a page", () => {
+		for (const code of ["document.title", "window.onload = f", "alert(1)", "const n = prompt('x')", "if (confirm('?')) {}", "let el = document\n  .querySelector('a')"]) {
+			assert.equal(usesDom(code), true, code);
+		}
+	});
+	it("plain JavaScript stays in the worker", () => {
+		for (const code of ["console.log(1)", "const xs = [1,2].map(x => x * 2)", "// document.title\nlet a = 1", 'console.log("window")', "obj.window = 1; o.alert()", "const documents = 1", "await fetch(u)"]) {
+			assert.equal(usesDom(code), false, code);
+		}
+	});
+	it("the fence option wins", () => {
+		assert.equal(runsInPage(parseFenceInfo("js worker"), "document.title"), false);
+		assert.equal(runsInPage(parseFenceInfo("js page"), "console.log(1)"), true);
+		assert.equal(runsInPage(parseFenceInfo("js"), "alert(1)"), true);
+		assert.equal(runsInPage(parseFenceInfo("js"), "1 + 1"), false);
+	});
+	it("PHP that reads typed input stays a command-line program", () => {
+		assert.equal(isPhpPage("echo $_GET['q'];"), true);
+		assert.equal(isPhpPage("$l = fgets(STDIN);"), false);
+		assert.equal(isPhpPage("$n = readline('Name: ');"), false);
+	});
+});
+
+describe("relative files", () => {
+	it("resolves against the page's folder, and stays inside the root", () => {
+		assert.equal(resolveRelative("notes/site", "css/a.css"), "notes/site/css/a.css");
+		assert.equal(resolveRelative("notes/site", "../shared/a.js"), "notes/shared/a.js");
+		assert.equal(resolveRelative("notes/site", "/top.png"), "top.png");
+		assert.equal(resolveRelative("notes", "img/p.png?v=2#x"), "notes/img/p.png");
+		assert.equal(resolveRelative("a", "../../escape.css"), null);
+		assert.equal(resolveRelative("", "../x"), null);
+		for (const u of ["https://x.org/a.css", "data:text/css,a", "//cdn/x.js", "mailto:a@b.c", ""]) assert.equal(resolveRelative("a", u), null, u);
+	});
+
+	const files = new Map<string, Asset>([
+		["site/css/store.css", { text: "ul { background: url(../img/bg.png) }</style>" }],
+		["site/js/app.js", { text: "console.log('app')" }],
+		["site/img/bg.png", { data: "QUJD", mime: "image/png" }],
+		["site/img/logo.png", { data: "REVG", mime: "image/png" }],
+	]);
+	const read = async (p: string) => files.get(p) ?? null;
+
+	it("inlines stylesheets (with their images), scripts and images", async () => {
+		const html = '<link rel="stylesheet" href="css/store.css"><script src="js/app.js"></script><img src="img/logo.png" alt="x"><img src="https://x.org/y.png"><link rel="stylesheet" href="missing.css">';
+		const { html: out, used } = await inlineAssets(html, "site", read);
+		assert.match(out, /<style>ul \{ background: url\(data:image\/png;base64,QUJD\) \}<\\\/style><\/style>/);
+		assert.match(out, /<script>console\.log\('app'\)<\/script>/);
+		assert.match(out, /<img src="data:image\/png;base64,REVG" alt="x">/);
+		assert.match(out, /<img src="https:\/\/x\.org\/y\.png">/);
+		assert.match(out, /<link rel="stylesheet" href="missing\.css">/);
+		assert.deepEqual(used.sort(), ["site/css/store.css", "site/img/bg.png", "site/img/logo.png", "site/js/app.js"]);
+	});
+
+	it("never reads a path outside the root", async () => {
+		const asked: string[] = [];
+		await inlineAssets('<link rel="stylesheet" href="../../secret.css"><script src="file:///etc/passwd"></script>', "a", async (p) => (asked.push(p), null));
+		assert.deepEqual(asked, []);
+	});
+
+	it("knows image types", () => {
+		assert.equal(mimeFor("a/b.PNG"), "image/png");
+		assert.equal(mimeFor("a.bin"), "application/octet-stream");
+	});
+});

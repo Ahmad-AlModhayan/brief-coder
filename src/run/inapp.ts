@@ -169,29 +169,53 @@ export function startWorkerJs(code: string, sink: RunSink): RunHandle {
 	return { stop: () => finish({ code: null, signal: "SIGTERM" }), done };
 }
 
+export interface BridgeOptions {
+	/** Typed answers for `prompt` and `confirm`, in the order the page asks. A page asking for one more stops and waits for it. */
+	answers?: string[];
+	/** Links and forms report where they go instead of navigating (PHP pages, vault HTML files). */
+	navigate?: boolean;
+	/** Address the page's relative links, scripts and images load from (PHP pages). */
+	base?: string;
+}
+
+/** Marks the error that stops a page waiting for an answer; never shown. */
+export const NEED_INPUT = "__coder_need_input__";
+
 /**
  * Script injected into HTML previews: forwards console output and errors to the output panel,
- * and reports the page height so the preview fits its content (see `previewDocument`).
+ * reports the page height so the preview fits its content (see `previewDocument`), and answers
+ * `alert`, `prompt` and `confirm` in the output instead of with a dialog.
  */
-export function htmlBridgeScript(token: string): string {
+export function htmlBridgeScript(token: string, o: BridgeOptions = {}): string {
+	const dialogs = `var A=${JSON.stringify(o.answers ?? [])},ai=0;
+function ask(k,m){if(ai<A.length){var a=String(A[ai++]);s("out",["["+k+"] "+m+" → "+a]);return a}fl();p({k:"need",t:k,m:String(m==null?"":m)});throw new Error("${NEED_INPUT}")}
+window.alert=function(m){s("out",["[alert] "+m])};
+window.prompt=function(m,d){return ask("prompt",m)};
+window.confirm=function(m){return /^\\s*(y|yes|ok|true|1)\\s*$/i.test(ask("confirm",m))};`;
+	const nav = o.navigate
+		? `document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a||e.defaultPrevented||e.button||e.ctrlKey||e.metaKey||e.shiftKey)return;var h=a.getAttribute("href");if(!h||h.charAt(0)==="#"||/^(javascript|mailto|tel):/i.test(h))return;e.preventDefault();p({k:"nav",h:h,u:a.href,m:"GET"})},true);
+document.addEventListener("submit",function(e){var f=e.target;if(e.defaultPrevented||!f||!f.getAttribute)return;e.preventDefault();var m=(f.getAttribute("method")||"get").toUpperCase(),h=f.getAttribute("action")||"",u=f.action||document.baseURI,q=new URLSearchParams();new FormData(f).forEach(function(v,k){if(typeof v==="string")q.append(k,v)});if(e.submitter&&e.submitter.name)q.append(e.submitter.name,e.submitter.value);if(m==="POST")p({k:"nav",h:h,u:u,m:"POST",f:q.toString()});else p({k:"nav",h:h,u:u.split("?")[0].split("#")[0]+"?"+q.toString(),m:"GET"})},true);`
+		: "";
 	return `<script>(function(){var T=${JSON.stringify(token)};function p(m){m.__coder=T;try{parent.postMessage(m,"*")}catch(e){}}
 var B=[],N=0,F=0,st=setTimeout;function fl(){F=0;if(B.length){p({k:"b",b:B});B=[];N=0}}
 function s(k,a){var t=Array.prototype.map.call(a,function(x){try{return typeof x==="string"?x:JSON.stringify(x)}catch(e){return String(x)}}).join(" ")+"\\n";var l=B[B.length-1];if(l&&l[0]===k)l[1]+=t;else B.push([k,t]);N+=t.length;if(N>32768)fl();else if(!F)F=st(fl,30)}
 ["log","info","debug"].forEach(function(m){console[m]=function(){s("out",arguments)}});
 ["warn","error"].forEach(function(m){console[m]=function(){s("err",arguments)}});
-window.addEventListener("error",function(e){s("err",[e.message+" (line "+e.lineno+")"])});
-window.addEventListener("unhandledrejection",function(e){s("err",["Unhandled rejection: "+(e.reason&&e.reason.message||e.reason)])});
+${dialogs}
+window.addEventListener("error",function(e){if(String(e.message).indexOf("${NEED_INPUT}")>=0){e.preventDefault();return}s("err",[e.message+" (line "+e.lineno+")"])});
+window.addEventListener("unhandledrejection",function(e){var r=e.reason;if(String(r&&r.message||r).indexOf("${NEED_INPUT}")>=0){e.preventDefault();return}s("err",["Unhandled rejection: "+(r&&r.message||r)])});
+${nav}
 var last=0,q=0;function h(){q=0;var v=Math.ceil(document.documentElement.getBoundingClientRect().height);if(v!==last){last=v;p({k:"h",h:v})}}
 function rq(){if(!q)q=requestAnimationFrame(h)}
-window.addEventListener("load",function(){rq();try{new ResizeObserver(rq).observe(document.documentElement)}catch(e){}});})();</script>`;
+window.addEventListener("load",function(){fl();rq();try{new ResizeObserver(rq).observe(document.documentElement)}catch(e){}});})();</script>`;
 }
 
 /**
  * Builds the preview document: the bridge script goes first, and the page renders in standards
  * mode (a doctype is added when the snippet has none) so its height can be measured.
  */
-export function previewDocument(html: string, token: string): string {
-	const bridge = htmlBridgeScript(token);
+export function previewDocument(html: string, token: string, o: BridgeOptions = {}): string {
+	const bridge = (o.base ? `<base href="${o.base.replace(/"/g, "&quot;")}">` : "") + htmlBridgeScript(token, o);
 	const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
 	const body = doctype ? html.slice(doctype[0].length) : html;
 	const head = /<head(?:\s[^>]*)?>/i.exec(body);

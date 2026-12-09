@@ -15,7 +15,7 @@ import { expandArgs, quoteForCmd, splitCommandLine, stripAnsi } from "../util/te
 type ChildProcess = import("child_process").ChildProcess;
 type SpawnOptions = import("child_process").SpawnOptions;
 
-interface NodeMods {
+export interface NodeMods {
 	cp: typeof import("child_process");
 	fs: typeof import("fs");
 	path: typeof import("path");
@@ -29,7 +29,7 @@ let mods: NodeMods | null = null;
  * It has to be require(): esbuild leaves import() of a built-in as a real ES-module import, which
  * Obsidian's renderer can't resolve ("Failed to resolve module specifier 'child_process'").
  */
-async function loadNode(): Promise<NodeMods> {
+export async function loadNode(): Promise<NodeMods> {
 	if (!Platform.isDesktop) throw new Error(t("Running programs needs Obsidian for desktop."));
 	/* eslint-disable @typescript-eslint/no-require-imports -- desktop-only modules, loaded on first run (see above) */
 	mods ??= {
@@ -42,7 +42,7 @@ async function loadNode(): Promise<NodeMods> {
 	return mods;
 }
 
-function node(): NodeMods {
+export function node(): NodeMods {
 	if (!mods) throw new Error(t("Running programs needs Obsidian for desktop."));
 	return mods;
 }
@@ -244,7 +244,7 @@ export async function detect(lang: LanguageDef, settings: CoderSettings): Promis
 
 // ---------- running ----------
 
-function spawnSmart(exe: string, args: string[], opts: SpawnOptions): ChildProcess {
+export function spawnSmart(exe: string, args: string[], opts: SpawnOptions): ChildProcess {
 	const { cp } = node();
 	if (isWin() && /\.(cmd|bat)$/i.test(exe)) {
 		// Node refuses to spawn .cmd/.bat directly; go through cmd.exe with careful quoting.
@@ -254,7 +254,7 @@ function spawnSmart(exe: string, args: string[], opts: SpawnOptions): ChildProce
 	return cp.spawn(exe, args, opts);
 }
 
-function killTree(child: ChildProcess): void {
+export function killTree(child: ChildProcess): void {
 	const pid = child.pid;
 	if (!pid) return;
 	if (isWin()) {
@@ -290,7 +290,7 @@ function notFoundMessage(lang: LanguageDef, tried: readonly string[]): string {
 	);
 }
 
-function describeSpawnError(e: NodeJS.ErrnoException, exe: string): string {
+export function describeSpawnError(e: NodeJS.ErrnoException, exe: string): string {
 	if (e.code === "ENOENT") return `Couldn't start ${exe}: not found.`;
 	if (e.code === "EACCES") return `Couldn't start ${exe}: permission denied.`;
 	return `Couldn't start ${exe}: ${e.message}`;

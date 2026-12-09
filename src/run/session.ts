@@ -11,9 +11,26 @@ export interface RunExit {
 
 export interface RunHandle {
 	stop(): void;
+	/** The run stays on screen after the program is up (a page frame, waiting for clicks) until Stop: the runner returns without waiting. */
+	live?: boolean;
 	/** Present when the program accepts typed input. */
 	writeStdin?(text: string): void;
 	done: Promise<RunExit>;
+}
+
+/** What the output panel offers for a PHP page: the request panel, a fresh session, and the server. */
+export interface PageControl {
+	port: number;
+	/** The request the page was made by, for the request panel. */
+	request: import("./php").RequestSpec;
+	/** Makes a new request and shows the result in place of the page. */
+	send(spec: import("./php").RequestSpec): Promise<void>;
+	/** A link or a form in the page: the address is on the server, or nothing happens. */
+	navigate(url: string, method: "GET" | "POST", fields: string): Promise<void>;
+	/** Forgets cookies and session data. */
+	resetSession(): void;
+	stopServer(): void;
+	serverAlive(): boolean;
 }
 
 export interface RunSink {
@@ -34,6 +51,12 @@ export class RunSession implements RunSink {
 	exit: RunExit | null = null;
 	/** HTML to show in a sandboxed preview (HTML blocks/files). */
 	html: string | null = null;
+	/** The page as the server sent it, for the Source toggle (PHP pages). */
+	source: string | null = null;
+	/** Changes with every page shown, so the same HTML shown again still reloads. */
+	pageSeq = 0;
+	/** Set for PHP pages. */
+	page: PageControl | null = null;
 	handle: RunHandle | null = null;
 	/** True when the current run was stopped from the UI (shown as "Stopped", not "Failed"). */
 	stoppedByUser = false;
@@ -55,7 +78,7 @@ export class RunSession implements RunSink {
 	}
 
 	get hasContent(): boolean {
-		return this.status !== "idle" || this.buffer.size > 0 || this.html !== null;
+		return this.status !== "idle" || this.buffer.size > 0 || this.html !== null || this.page !== null;
 	}
 
 	/** True while a bar, output panel or code view is showing this session. */
@@ -83,9 +106,20 @@ export class RunSession implements RunSink {
 		this.schedule();
 	}
 
+	/** Shows a page (or nothing) in the output panel. */
+	setPage(html: string | null, source: string | null = null): void {
+		this.html = html;
+		this.source = source;
+		this.pageSeq++;
+		this.notifyNow();
+	}
+
 	begin(label: string): void {
 		this.buffer.clear();
 		this.html = null;
+		this.source = null;
+		this.page = null;
+		this.pageSeq++;
 		this.exit = null;
 		this.label = label;
 		this.command = "";
@@ -124,6 +158,9 @@ export class RunSession implements RunSink {
 		if (this.running) return;
 		this.buffer.clear();
 		this.html = null;
+		this.source = null;
+		this.page = null;
+		this.pageSeq++;
 		this.exit = null;
 		this.status = "idle";
 		this.notifyNow();
