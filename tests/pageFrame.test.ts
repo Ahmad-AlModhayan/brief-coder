@@ -77,7 +77,10 @@ describe("height messages", () => {
 	});
 	it("a height message of the real bridge is understood (the notebook view's reader)", { timeout: 90_000 }, (t) => {
 		if (!browser) return t.skip("no Edge or Chrome here");
-		const out = dom(previewDocument(RECORD + PAGE, "tok"));
+		// The bridge measures in an animation frame. Headless Chrome on Linux may run none under a virtual time
+		// budget (Obsidian always does), so the test page runs them as timeouts: this checks the message, not the timing.
+		const RAF = `<script>window.requestAnimationFrame = function (f) { return setTimeout(function () { f(Date.now()); }, 0); };</script>`;
+		const out = dom(previewDocument(RAF + RECORD + PAGE, "tok"));
 		const line = logOf(out).split("\n").map((l) => l.replace(/&quot;/g, '"')).find((l) => l.includes('"height"'));
 		assert.ok(line, "the page sent its height");
 		const h = frameHeight(JSON.parse(line), "tok");
