@@ -16,6 +16,8 @@ export interface PhpPageOptions {
 	path: string;
 	/** An HTML block's page: shown as it is, with its links and forms going to the note's server (no first request). */
 	html?: string;
+	/** Own cookies, starting empty (Predict): a page that counts visits counts from one, and Run's session is left alone. */
+	freshSession?: boolean;
 }
 
 /** `POST /save.php → 302 → GET /thanks.php`, when the request was redirected. */
@@ -31,6 +33,7 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 	const hide = [`${site.root}\\`, `${site.root}/`, `${site.root.replace(/\\/g, "/")}/`];
 	site.log = (text) => session.write("err", cutPaths(text, hide));
 	let last = emptyRequest(o.path);
+	const jar = o.freshSession ? new Map<string, string>() : undefined;
 	/** The request on its way, so Stop can end it. */
 	let inflight: AbortController | null = null;
 	let stopping: Promise<void> | null = null;
@@ -39,7 +42,7 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 		const ctl = (inflight = new AbortController());
 		try {
 			// A page bigger than the output panel holds is cut off rather than read whole.
-			return await server.request(spec, { signal: ctl.signal, maxBytes: session.buffer.maxChars });
+			return await server.request(spec, { signal: ctl.signal, maxBytes: session.buffer.maxChars, jar });
 		} finally {
 			if (inflight === ctl) inflight = null;
 		}
@@ -98,7 +101,7 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 			if (u.hostname !== "127.0.0.1" || u.port !== String(server.port)) return; // only this note's own server
 			await send({ method, path: pagePath(u.pathname), query: u.search.replace(/^\?/, ""), fields, cookies: "" });
 		},
-		resetSession: () => server.resetSession(),
+		resetSession: () => (jar ? jar.clear() : server.resetSession()),
 		stopServer: () => void stop(),
 		serverAlive: () => server.alive,
 	};

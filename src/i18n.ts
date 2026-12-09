@@ -15,6 +15,7 @@ const AR: Record<string, string> = {
 	"Type input for the program, then press Enter": "اكتب مدخلات البرنامج ثم اضغط Enter",
 	"Running {name}… {time}": "يعمل {name}… {time}",
 	"{name} preview": "معاينة {name}",
+	"{name} page is live": "صفحة {name} تعمل الآن",
 	"Finished · {time}": "انتهى · {time}",
 	"Stopped · {time}": "أوقِف · {time}",
 	"Couldn't run": "تعذّر التشغيل",

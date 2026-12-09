@@ -1,4 +1,4 @@
-import { App, Editor, FileSystemAdapter, MarkdownView, Modal, Notice, Platform, Plugin, Setting, TFile, TFolder, getLanguage, normalizePath } from "obsidian";
+import { App, FileSystemAdapter, MarkdownView, Modal, Notice, Platform, Plugin, Setting, TFile, TFolder, getLanguage, normalizePath } from "obsidian";
 import { CHANGES_DIR, ChangeIO, Changeset, agentName, parseChangeset } from "./agent/changes";
 import { setLanguage, t } from "./i18n";
 import { LANGUAGES, languageForFence, normaliseFenceLanguage } from "./languages";
@@ -360,7 +360,7 @@ export default class CoderPlugin extends Plugin {
 		return this.store.runPrivate(`predict|${target.key}`, async (session) => {
 			const info = parseFenceInfo(target.info);
 			const block = info.file !== undefined && !safeWebPath(info.file) ? undefined : await this.blockContext(target, lang.inApp === "js" && runsInPage(info, target.code));
-			await startRun({ session, lang, code: target.code, cwd: this.blockCwd(target.path), isBlock: true, settings: this.settings, desktop: this.desktop, closeStdin: true, block });
+			await startRun({ session, lang, code: target.code, cwd: this.blockCwd(target.path), isBlock: true, settings: this.settings, desktop: this.desktop, closeStdin: true, freshSession: true, block });
 			const live = session.running ? session.handle : null;
 			if (live?.live && session.html !== null) {
 				await runPageHidden(activeDocument, session.html, (kind, text) => session.write(kind, text));
@@ -556,9 +556,9 @@ export default class CoderPlugin extends Plugin {
 
 	// ---------- commands ----------
 
-	private blocksInEditor(editor: Editor, view: MarkdownView) {
+	private blocksIn(text: string, view: MarkdownView) {
 		const path = view.file?.path ?? "";
-		const blocks = findFencedBlocks(editor.getValue().split("\n"));
+		const blocks = findFencedBlocks(text.split("\n"));
 		const keys = blockKeys(path, blocks);
 		return blocks.map((b, i) => {
 			const target: BlockTarget = { key: keys[i], path, fence: b.lang, info: b.info, code: b.code };
@@ -567,8 +567,8 @@ export default class CoderPlugin extends Plugin {
 	}
 
 	/** The closed, runnable code blocks of the open note, in order: what Run all and Predict all walk through. */
-	private runnableBlocks(editor: Editor, view: MarkdownView): BlockTarget[] {
-		return this.blocksInEditor(editor, view)
+	private runnableBlocks(view: MarkdownView): BlockTarget[] {
+		return this.blocksIn(view.getViewData(), view)
 			.filter((x) => x.block.closed && !parseFenceInfo(x.block.info).noRun && canRun(languageForFence(x.block.lang), this.desktop))
 			.map((x) => x.target);
 	}
@@ -581,7 +581,7 @@ export default class CoderPlugin extends Plugin {
 			editorCheckCallback: (checking, editor, view) => {
 				if (!(view instanceof MarkdownView)) return false;
 				const line = editor.getCursor().line;
-				const hit = this.blocksInEditor(editor, view).find((x) => line >= x.block.startLine && line <= x.block.endLine);
+				const hit = this.blocksIn(editor.getValue(), view).find((x) => line >= x.block.startLine && line <= x.block.endLine);
 				const lang = hit ? languageForFence(hit.block.lang) : undefined;
 				if (!hit || !canRun(lang, this.desktop)) return false;
 				if (!checking) void this.runBlock(hit.target);
@@ -606,9 +606,11 @@ export default class CoderPlugin extends Plugin {
 			id: "run-all-code-blocks",
 			name: t("Run all code blocks in this note"),
 			icon: "play-circle",
-			editorCheckCallback: (checking, editor, view) => {
-				if (!(view instanceof MarkdownView)) return false;
-				const runnable = this.runnableBlocks(editor, view);
+			checkCallback: (checking) => {
+				// Reading view too: the note's text, not the editor's (#43).
+				const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+				if (!view) return false;
+				const runnable = this.runnableBlocks(view);
 				if (!runnable.length) return false;
 				if (!checking) void this.runAll(runnable);
 				return true;
@@ -619,9 +621,11 @@ export default class CoderPlugin extends Plugin {
 			id: "predict-all",
 			name: t("Predict all in this note"),
 			icon: "target",
-			editorCheckCallback: (checking, editor, view) => {
-				if (!(view instanceof MarkdownView)) return false;
-				const runnable = this.runnableBlocks(editor, view);
+			checkCallback: (checking) => {
+				// Reading view too: the note's text, not the editor's (#43).
+				const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+				if (!view) return false;
+				const runnable = this.runnableBlocks(view);
 				if (!runnable.length) return false;
 				if (!checking) void this.predict(runnable, true);
 				return true;

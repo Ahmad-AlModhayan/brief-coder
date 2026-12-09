@@ -31,6 +31,8 @@ export class OutputView {
 	private previewSeq = -1;
 	private previewSource = false;
 	private frame: PageFrame | null = null;
+	/** The page on screen while the next one loads out of sight (#43: no white flash on Send or a link). */
+	private outgoing: { wrap: HTMLElement; frame: PageFrame; timer: number } | null = null;
 	/** PHP pages: show the server's HTML text instead of the rendered page. */
 	private showSource = false;
 	private sourceBtn: HTMLElement | null = null;
@@ -145,7 +147,8 @@ export class OutputView {
 		let cls: string;
 		switch (s.status) {
 			case "running":
-				text = t("Running {name}… {time}", { name: s.label, time: formatDuration(Date.now() - s.startedAt) });
+				// A JavaScript page stays live until Stop (#34): say so, rather than count seconds that mean nothing.
+				text = s.scriptPage && s.html !== null ? t("{name} page is live", { name: s.label }) : t("Running {name}… {time}", { name: s.label, time: formatDuration(Date.now() - s.startedAt) });
 				cls = "running";
 				break;
 			case "done":
@@ -206,15 +209,43 @@ export class OutputView {
 		this.renderRequestPanel(p);
 		this.sourceBtn?.toggleClass("is-hidden", s.source === null);
 		if (s.pageSeq === this.previewSeq && this.previewSource === this.showSource) return;
+		const html = s.html;
+		// A page on screen that gives way to another rendered page stays until the new one has loaded.
+		// Only in a panel that is showing (a hidden view's page waits to be seen, so it doesn't load and log twice);
+		// while a page is already waiting to take over, the one on screen stays and the waiting one is dropped.
+		let keep: { wrap: HTMLElement; frame: PageFrame } | null = null;
+		if (html !== null && !this.showSource) {
+			if (this.outgoing) {
+				(this.outgoing.wrap.ownerDocument.defaultView ?? window).clearTimeout(this.outgoing.timer);
+				keep = { wrap: this.outgoing.wrap, frame: this.outgoing.frame };
+				this.outgoing = null;
+			} else if (this.frame && this.previewWrap && !this.previewObserver && this.previewWrap.offsetParent !== null) {
+				keep = { wrap: this.previewWrap, frame: this.frame };
+				this.frame = null;
+				this.previewWrap = null;
+			}
+		}
 		this.removePreview();
 		this.previewSeq = s.pageSeq;
 		this.previewSource = this.showSource;
-		const html = s.html;
 		if (html === null) return;
 		const wrap = (this.previewWrap = p.el.createDiv({ cls: "coder-preview" }));
 		if (this.showSource && s.source !== null) {
 			wrap.addClass("is-source");
 			wrap.createEl("pre", { cls: "coder-source", text: s.source });
+			return;
+		}
+		if (keep) {
+			wrap.addClass("is-pending");
+			wrap.setCssProps({ "--coder-preview-height": keep.wrap.style.getPropertyValue("--coder-preview-height") });
+			const swap = (): void => {
+				if (this.outgoing?.wrap !== keep.wrap) return;
+				this.dropOutgoing();
+				wrap.removeClass("is-pending");
+			};
+			const win = wrap.ownerDocument.defaultView ?? window;
+			this.outgoing = { ...keep, timer: win.setTimeout(swap, 3000) }; // a page that never says it loaded still shows
+			this.loadPreview(wrap, html, swap);
 			return;
 		}
 		// The page loads once its panel is on screen. A note's Reading view and its hidden editor both
@@ -229,10 +260,12 @@ export class OutputView {
 		observer.observe(wrap);
 	}
 
-	private loadPreview(wrap: HTMLElement, html: string): void {
+	/** `onLoaded`: the page replaces one still on screen, so it loads at once, out of sight, and says when it's ready. */
+	private loadPreview(wrap: HTMLElement, html: string, onLoaded?: () => void): void {
 		const s = this.session;
 		const control = s.page;
-		this.frame = new PageFrame({
+		// Only the current page speaks: a page on its way out sends no output and follows no links.
+		const frame: PageFrame = (this.frame = new PageFrame({
 			wrap,
 			title: control ? t("PHP page") : t("HTML preview"),
 			html,
@@ -241,17 +274,28 @@ export class OutputView {
 			// Only a JavaScript block's page answers prompt/confirm from the input box; other pages keep the frame's own dialogs.
 			bridge: { replay: s.scriptPage, ...(control ? { navigate: true, base: `http://127.0.0.1:${control.port}/${folderOf(control.request.path)}` } : {}) },
 			autoHeight: true,
-			onOutput: (kind, text) => s.write(kind, text),
-			onNav: control ? (nav) => void control.navigate(nav.url, nav.method, nav.fields) : undefined,
+			eager: !!onLoaded,
+			onLoaded,
+			onOutput: (kind, text) => this.frame === frame && s.write(kind, text),
+			onNav: control ? (nav) => void (this.frame === frame && control.navigate(nav.url, nav.method, nav.fields)) : undefined,
 			onWaiting: () => this.syncInput(),
 			onReplay: () => {
 				s.buffer.clear();
 				s.notifyNow();
 			},
-		});
+		}));
+	}
+
+	private dropOutgoing(): void {
+		if (!this.outgoing) return;
+		(this.outgoing.wrap.ownerDocument.defaultView ?? window).clearTimeout(this.outgoing.timer);
+		this.outgoing.frame.destroy();
+		this.outgoing.wrap.remove();
+		this.outgoing = null;
 	}
 
 	private removePreview(): void {
+		this.dropOutgoing();
 		this.previewObserver?.disconnect();
 		this.previewObserver = null;
 		this.frame?.destroy();
