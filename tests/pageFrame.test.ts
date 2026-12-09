@@ -1,0 +1,109 @@
+/**
+ * The page frame's script, run in a real browser engine (Edge or Chrome headless, when this machine has
+ * one; skipped otherwise). The page is loaded on its own, so `parent` is the page itself and the messages it
+ * would send to the output panel arrive at its own window: the test page records them in `document.title`.
+ */
+import { strict as assert } from "node:assert";
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { describe, it } from "node:test";
+import { htmlBridgeScript, previewDocument } from "../src/run/inapp";
+import { pageWithScript } from "../src/run/site";
+
+const BROWSERS = [
+	"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+	"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+	"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+	"/usr/bin/google-chrome",
+	"/usr/bin/chromium",
+	"/usr/bin/chromium-browser",
+];
+const browser = BROWSERS.find((b) => fs.existsSync(b));
+
+/** The page after its scripts ran. */
+function dom(html: string): string {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coder-frame-"));
+	try {
+		const file = path.join(dir, "page.html");
+		fs.writeFileSync(file, html);
+		return execFileSync(browser!, ["--headless=new", "--disable-gpu", "--no-sandbox", `--user-data-dir=${path.join(dir, "profile")}`, "--virtual-time-budget=3000", "--dump-dom", `file:///${file.replace(/\\/g, "/")}`], {
+			encoding: "utf8",
+			timeout: 60_000,
+		});
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+const RECORD = `<script>window.addEventListener("message", function (e) { if (e.data && e.data.__coder) { var l = document.getElementById("log"); l.textContent += JSON.stringify(e.data) + "\\n"; } });</script>`;
+const PAGE = `<ul id="list"><li>one</li></ul><pre id="log"></pre>`;
+
+describe("bridge script", () => {
+	it("is one script with no stray closing tag", () => {
+		const doc = previewDocument("<p>x</p>", "tok", { answers: ["a</script>b"], navigate: true, base: "http://127.0.0.1:1/" });
+		assert.equal(doc.match(/<\/script>/g)?.length, 1 + 0, "only the bridge's own closing tag");
+		assert.match(doc, /<base href="http:\/\/127\.0\.0\.1:1\/">/);
+	});
+	it("without navigation, links and forms are left alone", () => {
+		assert.ok(!htmlBridgeScript("t").includes('"submit"'));
+		assert.ok(htmlBridgeScript("t", { navigate: true }).includes('"submit"'));
+	});
+});
+
+describe("DOM JavaScript in the page frame", () => {
+	it("a script edits the page's list, and the page shows the result (the C4 case)", { timeout: 90_000 }, (t) => {
+		if (!browser) return t.skip("no Edge or Chrome here");
+		const code = `const ul = document.getElementById("list");
+for (const n of ["two", "three"]) { const li = document.createElement("li"); li.textContent = n; ul.appendChild(li); }
+console.log("items:", ul.children.length);`;
+		const out = dom(previewDocument(RECORD + pageWithScript(`<body>${PAGE}</body>`, code), "tok"));
+		assert.match(out, /<li>one<\/li><li>two<\/li><li>three<\/li>/);
+		assert.match(out, /items:/);
+		assert.match(out, /&quot;k&quot;:&quot;b&quot;|"k":"b"/, "console output is sent to the panel");
+	});
+
+	it("an uncaught error reaches the output", { timeout: 90_000 }, (t) => {
+		if (!browser) return t.skip("no Edge or Chrome here");
+		const out = dom(previewDocument(RECORD + pageWithScript(`<body>${PAGE}</body>`, "document.getElementById('nope').click();"), "tok"));
+		assert.match(out, /Cannot read properties of null/);
+	});
+
+	it("alert goes to the output, not to a dialog", { timeout: 90_000 }, (t) => {
+		if (!browser) return t.skip("no Edge or Chrome here");
+		const out = dom(previewDocument(RECORD + pageWithScript(`<body>${PAGE}</body>`, "alert('hello'); document.getElementById('list').dataset.after = 'yes';"), "tok"));
+		assert.match(out, /\[alert\] hello/);
+		assert.match(out, /data-after="yes"/, "the script went on after alert");
+	});
+
+	it("prompt waits for a typed answer, then the page runs again with it", { timeout: 90_000 }, (t) => {
+		if (!browser) return t.skip("no Edge or Chrome here");
+		const code = `const name = prompt("Name?");
+document.getElementById("list").dataset.name = name;
+const ok = confirm("Sure?");
+document.getElementById("list").dataset.ok = String(ok);`;
+		const page = RECORD + pageWithScript(`<body>${PAGE}</body>`, code);
+		const first = dom(previewDocument(page, "tok"));
+		assert.match(first, /&quot;k&quot;:&quot;need&quot;,&quot;t&quot;:&quot;prompt&quot;,&quot;m&quot;:&quot;Name\?&quot;|"k":"need","t":"prompt","m":"Name\?"/);
+		assert.doesNotMatch(first, /data-name/, "the script stopped at the prompt");
+		const second = dom(previewDocument(page, "tok", { answers: ["Ali"] }));
+		assert.match(second, /data-name="Ali"/);
+		assert.match(second, /"t":"confirm"|&quot;t&quot;:&quot;confirm&quot;/, "now it waits at the confirm");
+		const third = dom(previewDocument(page, "tok", { answers: ["Ali", "yes"] }));
+		assert.match(third, /data-ok="true"/);
+		assert.match(third, /\[prompt\] Name\? → Ali/);
+	});
+
+	it("links and forms report where they go instead of navigating", { timeout: 90_000 }, (t) => {
+		if (!browser) return t.skip("no Edge or Chrome here");
+		const body = `<a id="a" href="next.php?x=1">go</a><form id="f" method="post" action="save.php"><input name="n" value="Ali"><button id="b" name="act" value="save">save</button></form><pre id="log"></pre>`;
+		const code = `document.getElementById("a").click(); document.getElementById("b").click();`;
+		const out = dom(previewDocument(RECORD + pageWithScript(`<body>${body}</body>`, code), "tok", { navigate: true, base: "http://127.0.0.1:9/dir/" }));
+		assert.match(out, /next\.php\?x=1/);
+		assert.match(out, /http:\/\/127\.0\.0\.1:9\/dir\/next\.php\?x=1/);
+		assert.match(out, /(?:&quot;|")f(?:&quot;|"):(?:&quot;|")n=Ali&amp;act=save|"f":"n=Ali&act=save"/);
+		assert.match(out, /POST/);
+	});
+});

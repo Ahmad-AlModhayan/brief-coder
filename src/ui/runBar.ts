@@ -7,6 +7,8 @@ export interface RunBarOptions {
 	/** Display name of the language ("Python"), or the raw fence name for copy-only blocks. */
 	label: string;
 	title?: string;
+	/** The file the block is in the note's web root (`file="save.php"`). */
+	file?: string;
 	runnable: boolean;
 	getCode: () => string;
 	session: RunSession;
@@ -29,6 +31,7 @@ export function mountRunBar(host: HTMLElement, o: RunBarOptions): () => void {
 	const meta = bar.createDiv({ cls: "coder-bar-meta" });
 	meta.createSpan({ cls: "coder-lang", text: o.label });
 	if (o.title) meta.createSpan({ cls: "coder-title", text: o.title });
+	if (o.file) meta.createSpan({ cls: "coder-file", text: o.file, attr: { dir: "ltr" } });
 	const actions = bar.createDiv({ cls: "coder-bar-actions" });
 
 	const copyBtn = actions.createEl("button", { cls: "coder-btn", attr: { type: "button", "aria-label": t("Copy code") } });

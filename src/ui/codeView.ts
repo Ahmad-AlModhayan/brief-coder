@@ -15,14 +15,17 @@ import {
 	lineNumbers,
 	rectangularSelection,
 } from "@codemirror/view";
-import { FileSystemAdapter, Notice, Scope, TextFileView, TFile, WorkspaceLeaf, setIcon } from "obsidian";
+import { FileSystemAdapter, Notice, Scope, TextFileView, TFile, WorkspaceLeaf, arrayBufferToBase64, setIcon } from "obsidian";
 import type CoderPlugin from "../main";
 import { LanguageDef, languageForExtension } from "../languages";
+import { HtmlViewMode, dirOf, initialMode, isHtmlFile, linkTarget, otherMode, vaultReader } from "../run/htmlFile";
 import { canRun } from "../run/runner";
+import { inlineAssets } from "../run/site";
 import { isLargeFile, wrapsLines } from "../settings";
 import { RunSession } from "../run/session";
 import { editorTheme, languageFor, themeHighlighting } from "./highlight";
 import { OutputView } from "./outputView";
+import { PageFrame, PageNav } from "./pageFrame";
 
 export const VIEW_TYPE_CODE = "coder-code-view";
 
@@ -42,6 +45,18 @@ export class CodeView extends TextFileView {
 	private langLoadId = 0;
 	/** Run was pressed and is waiting for confirmation or the save. */
 	private starting = false;
+	/** HTML files: the rendered page (Preview) or the editor (Source). */
+	private mode: HtmlViewMode = "source";
+	private previewHost!: HTMLElement;
+	private frame: PageFrame | null = null;
+	private modeAction: HTMLElement | null = null;
+	/** Scripts the user allowed in a page outside the trusted folders; reset when another file opens. */
+	private scriptsAllowed = false;
+	/** Files the page on screen was built from, so saving one of them refreshes it. */
+	private pageFiles = new Set<string>();
+	private refreshTimer = 0;
+	private renderId = 0;
+	private consoleOutput: OutputView | null = null;
 	/** The open file is too large to edit smoothly: no typing, and nothing is ever written back. */
 	readOnly = false;
 
@@ -76,12 +91,23 @@ export class CodeView extends TextFileView {
 		this.contentEl.empty();
 		this.contentEl.addClass("coder-view");
 		this.editorHost = this.contentEl.createDiv({ cls: "coder-view-editor" });
+		this.previewHost = this.contentEl.createDiv({ cls: "coder-view-preview is-hidden" });
 		this.outputHost = this.contentEl.createDiv({ cls: "coder-view-output" });
 		this.runAction = this.addAction("play", t("Run file (Ctrl/Cmd + Enter)"), () => void this.toggleRun());
 		this.addAction("copy", t("Copy file contents"), () => void navigator.clipboard.writeText(this.getViewData()));
+		this.modeAction = this.addAction("eye", t("Show the page"), () => void this.setMode(otherMode(this.mode)));
+		this.modeAction.addClass("is-hidden");
+		// Saving the file (or a CSS, script or image it uses) refreshes the page on screen.
+		this.registerEvent(
+			this.app.vault.on("modify", (f) => {
+				if (this.mode === "preview" && (f === this.file || this.pageFiles.has(f.path))) this.scheduleRefresh();
+			}),
+		);
 	}
 
 	async onClose(): Promise<void> {
+		window.clearTimeout(this.refreshTimer);
+		this.dropPage();
 		this.detachSession();
 		this.editor?.destroy();
 		this.editor = null;
@@ -95,10 +121,14 @@ export class CodeView extends TextFileView {
 		this.updateRunAction();
 		if (this.lang?.process) this.plugin.warmUp();
 		await super.onLoadFile(file);
+		this.scriptsAllowed = false;
+		this.modeAction?.toggleClass("is-hidden", !isHtmlFile(file.extension));
+		await this.setMode(initialMode(this.plugin.settings.htmlOpenIn, file.extension));
 	}
 
 	async onUnloadFile(file: TFile): Promise<void> {
 		await super.onUnloadFile(file);
+		this.dropPage();
 		this.detachSession();
 	}
 
@@ -228,9 +258,113 @@ export class CodeView extends TextFileView {
 		this.session = null;
 	}
 
+	// ---------- HTML files: Preview and Source ----------
+
+	/** Switches between the rendered page and the editor; a file that isn't HTML only has the editor. */
+	async setMode(mode: HtmlViewMode): Promise<void> {
+		const file = this.file;
+		this.mode = file && isHtmlFile(file.extension) ? mode : "source";
+		const preview = this.mode === "preview";
+		this.editorHost.toggleClass("is-hidden", preview);
+		this.previewHost.toggleClass("is-hidden", !preview);
+		if (this.modeAction) {
+			setIcon(this.modeAction, preview ? "code" : "eye");
+			this.modeAction.setAttr("aria-label", preview ? t("Edit the source") : t("Show the page"));
+		}
+		this.updateRunAction();
+		if (preview) await this.renderPage();
+		else this.dropPage();
+	}
+
+	private scheduleRefresh(): void {
+		window.clearTimeout(this.refreshTimer);
+		this.refreshTimer = window.setTimeout(() => void this.renderPage(), 250);
+	}
+
+	private dropPage(): void {
+		this.renderId++;
+		this.frame?.destroy();
+		this.frame = null;
+		this.previewHost?.empty();
+		this.consoleOutput?.destroy();
+		this.consoleOutput = null;
+	}
+
+	/** Builds the page from the text on screen, with its relative files from the vault, and shows it in the sandboxed frame. */
+	private async renderPage(): Promise<void> {
+		const file = this.file;
+		if (!file || this.mode !== "preview") return;
+		const id = ++this.renderId;
+		const vault = this.app.vault;
+		const fileAt = (path: string) => {
+			const f = vault.getAbstractFileByPath(path);
+			return f instanceof TFile ? f : null;
+		};
+		const reader = vaultReader(
+			async (path) => {
+				const f = fileAt(path);
+				return f ? vault.cachedRead(f) : null;
+			},
+			async (path) => {
+				const f = fileAt(path);
+				return f && f.stat.size <= 5 * 1024 * 1024 ? vault.readBinary(f) : null;
+			},
+			arrayBufferToBase64,
+		);
+		const page = await inlineAssets(this.getViewData(), dirOf(file.path), reader);
+		if (id !== this.renderId || this.mode !== "preview") return; // a newer render, or the user went back to Source
+		this.pageFiles = new Set(page.used);
+		this.frame?.destroy();
+		this.previewHost.empty();
+		const trusted = !this.plugin.needsConfirm(file.path) || this.scriptsAllowed;
+		if (!trusted) {
+			const banner = this.previewHost.createDiv({ cls: "coder-view-banner" });
+			banner.createSpan({ text: t("Scripts are off for this page: it's outside your trusted folders.") });
+			banner.createEl("button", { cls: "coder-btn", text: t("Allow scripts"), attr: { type: "button" } }).addEventListener("click", () => {
+				void this.plugin.confirmRun("HTML", file.path, this.getViewData()).then((ok) => {
+					if (!ok) return;
+					this.scriptsAllowed = true;
+					void this.renderPage();
+				});
+			});
+		}
+		// The page's console output goes to a panel under it, in a session of its own (Run keeps its own).
+		this.consoleOutput?.destroy();
+		const session = this.plugin.store.get(`${file.path}|page`);
+		session.buffer.clear();
+		session.notifyNow();
+		this.consoleOutput = new OutputView(this.outputHost, session, { onClear: () => session.clear() });
+		this.frame = new PageFrame({
+			wrap: this.previewHost,
+			title: t("HTML preview"),
+			html: page.html,
+			scripts: trusted,
+			bridge: { navigate: true },
+			autoHeight: false,
+			onOutput: (kind, text) => session.write(kind, text),
+			onNav: (nav) => this.followLink(nav),
+			onReplay: () => {
+				session.buffer.clear();
+				session.notifyNow();
+			},
+		});
+	}
+
+	/** A click in the page: another vault HTML file opens in this view, a web address opens outside. */
+	private followLink(nav: PageNav): void {
+		const file = this.file;
+		if (!file || nav.method !== "GET") return;
+		const target = linkTarget(file.path, nav.href);
+		if (target?.kind === "web") window.open(target.url, "_blank", "noopener");
+		else if (target?.kind === "vault") {
+			const next = this.app.vault.getAbstractFileByPath(target.path);
+			if (next instanceof TFile) void this.leaf.openFile(next);
+		}
+	}
+
 	private updateRunAction(): void {
 		if (!this.runAction) return;
-		const runnable = canRun(this.lang, this.plugin.desktop);
+		const runnable = canRun(this.lang, this.plugin.desktop) && this.mode !== "preview";
 		this.runAction.toggleClass("is-hidden", !runnable);
 		const running = !!this.session?.running;
 		setIcon(this.runAction, running ? "square" : "play");

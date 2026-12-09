@@ -32,6 +32,8 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 	let last = emptyRequest(o.path);
 
 	const show = (r: PageResult): number => {
+		last = { method: r.method, path: decodeURIComponent(r.url.split("?")[0]).replace(/^\//, ""), query: r.url.includes("?") ? r.url.slice(r.url.indexOf("?") + 1) : "", fields: last.fields, cookies: "" };
+		control.request = last;
 		const { text, errors } = takeErrors(r.body, hide);
 		const chain = describeChain(r);
 		if (chain) session.write("info", chain);
@@ -43,8 +45,6 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 			if (text.trim()) session.write("out", text);
 		}
 		if (!text.trim() && !errors.length && r.status >= 400) session.write("err", `${t("HTTP {status}: {url}", { status: r.status, url: r.url })}\n`);
-		last = { method: r.method, path: decodeURIComponent(r.url.split("?")[0]).replace(/^\//, ""), query: r.url.includes("?") ? r.url.slice(r.url.indexOf("?") + 1) : "", fields: last.fields, cookies: "" };
-		control.request = last;
 		return r.status;
 	};
 

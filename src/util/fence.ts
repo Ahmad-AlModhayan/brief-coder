@@ -92,14 +92,12 @@ export function parseFenceInfo(info: string): FenceInfo {
 	const noRun = /(^|\s)(no-?run|norun=true)(\s|$)/i.test(cleaned);
 	const attrs = fenceAttributes(cleaned);
 	const page = attrs.get("page");
-	return {
-		lang,
-		title: titleMatch ? titleMatch[1] ?? titleMatch[2] ?? titleMatch[3] : undefined,
-		noRun,
-		file: attrs.get("file") || undefined,
-		page: page || undefined,
-		mode: page !== undefined ? "page" : attrs.has("worker") ? "worker" : undefined,
-	};
+	const result: FenceInfo = { lang, title: titleMatch ? titleMatch[1] ?? titleMatch[2] ?? titleMatch[3] : undefined, noRun };
+	if (attrs.get("file")) result.file = attrs.get("file");
+	if (page) result.page = page;
+	if (page !== undefined) result.mode = "page";
+	else if (attrs.has("worker")) result.mode = "worker";
+	return result;
 }
 
 /** `key=value`, `key="a b"` and bare words after the language, as written. Quoted values keep their spaces. */
