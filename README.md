@@ -119,7 +119,16 @@ By default the whole vault is trusted (`/`), and code runs when you press Run, a
 
 ![HTML preview](docs/html-preview.png)
 
-HTML blocks and `.html` files render in a sandboxed frame that grows to fit the page. Drag its bottom edge to resize it.
+HTML blocks render in a sandboxed frame that grows to fit the page. Drag its bottom edge to resize it.
+
+Opening a vault `.html` or `.htm` file shows it rendered, with a **Preview / Source** button in the tab's header; Source is the editor. Relative CSS, scripts and images load from the vault, links to other vault HTML files open in the same view, the page refreshes when you save, and its `console` output shows in a panel under it. A page outside your trusted folders (or any page, with **Ask before running**) shows with scripts off until you press **Allow scripts**. The setting **HTML files open in** picks which view comes first (Preview by default).
+
+### Notes as sites
+
+A block marked `file="save.php"` (or `css/store.css`, `ShoppingCart.class.php`, `public/index.html`) becomes that file in one temporary web root per note, rebuilt from the note's blocks before every run. The marked blocks can sit in lists and callouts. `..` and absolute paths are refused. Unmarked blocks run alone, as before. A block marked `file=` runs from the web root, so `include_once`, `require` and relative paths find the other files, and the bar shows the file name.
+
+- **PHP runs as pages** (desktop): behind PHP's built-in server on a free port of 127.0.0.1, one server per note. The output shows the page rendered, with a **Source** button for the raw HTML. Output with no markup stays plain text. Warnings and errors show in red. The **Request** panel sets the method, query string, POST fields and cookies, so `page.php?q=0&name=` answers `isset` and `empty` as on a real server. Links and forms in the page go to the same server, `header("Location: …")` redirects are followed and shown, and sessions and cookies last until the server stops. **Reset session** starts over. A PHP block that reads typed input (`STDIN`, `readline`, `$argv`) still runs as a command-line program.
+- **JavaScript that uses the page** (`document`, `window`, `alert`, `prompt`, `confirm`) runs in a sandboxed page frame instead of the worker, on desktop and mobile. The page is the HTML block named by `page="index.html"` (a block's `file=` or `title=`), else the nearest HTML block above, else a blank page. Linked CSS and scripts from `file=` blocks load. `console` output, errors and `alert` show in the output. `prompt` and `confirm` wait for what you type in the input box, then the page runs again with your answers. The frame stays live until Stop or the next run, so you can try the events. Write `js page` or `js worker` to override the guess.
 
 ### Commands
 
@@ -168,6 +177,7 @@ Agents get six tools: `list_notes`, `search_notes` (Arabic-aware), `read_note`, 
 | Time limit | Stops programs after this many seconds. 0 means no limit. |
 | Output kept per run | Keeps the newest output (200 KB by default), so endless printing can't slow Obsidian. |
 | JavaScript runs with | Auto (Node.js if installed), Node.js, or the in-app sandbox. |
+| HTML files open in | Preview (rendered, the default) or Source (the editor). |
 | Code files | Which extensions open in Brief Coder's editor, plus line numbers, wrapping (all files, or text files only) and tab size. |
 | Agent bridge | Off by default. Shared folders, private folders, whether agents may propose changes, and the config to copy. |
 | Languages | Per-language command, e.g. `/opt/homebrew/bin/python3.12` or `py -3.12`. |
@@ -181,6 +191,7 @@ Agents get six tools: `list_notes`, `search_notes` (Arabic-aware), `read_note`, 
 - **Clipboard:** Brief Coder writes to the clipboard only when you press a copy button or run a copy command, and never reads from it.
 - **Network:** Brief Coder itself makes no network requests and collects nothing. Code you run can use the network, like any program you run yourself. HTML previews run in a sandboxed frame with no access to Obsidian or your files.
 - **Notebooks** are treated as untrusted. Saved HTML and scripts stay blocked until you trust that notebook, and then run in a sandboxed frame with no access to your vault or to Obsidian, though they can reach the internet. The agent bridge can't read notebooks.
+- **PHP pages and servers:** the note's PHP server listens on 127.0.0.1 only, on a random free port, and ends with Stop all running code, with **Stop server**, when the plugin unloads and when Obsidian quits. The web root is a temporary folder, removed with the server. Page frames (HTML, PHP pages, DOM JavaScript, HTML files) are sandboxed iframes with no access to the vault or to Obsidian.
 - The **in-app JavaScript sandbox** runs like JavaScript in a browser tab: it has no access to your files, your vault or Obsidian.
 - The **agent bridge** is off by default, runs only when an agent you configured starts it, and writes nothing to your notes until you accept a change. Any program running as you can still edit your files directly; the bridge narrows what a well-behaved agent does, it isn't a sandbox.
 
