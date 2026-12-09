@@ -72,6 +72,10 @@ export class RunSession implements RunSink {
 	lastSeen = Date.now();
 	/** True while the output stays out of sight (Predict hides a block's earlier output until it is answered). */
 	concealed = false;
+	/** Trace's line counts, shown in the block's gutter until the next run or Clear. */
+	trace: import("../trace/trace").TraceResult | null = null;
+	/** Told when the trace comes or goes (the store passes it on, so Live Preview redraws its gutters). */
+	onTrace?: () => void;
 
 	private listeners = new Set<() => void>();
 	private frame = 0;
@@ -128,6 +132,7 @@ export class RunSession implements RunSink {
 		this.source = null;
 		this.page = null;
 		this.scriptPage = false;
+		this.setTrace(null);
 		this.pageSeq++;
 		this.exit = null;
 		this.label = label;
@@ -156,6 +161,12 @@ export class RunSession implements RunSink {
 		this.handle?.stop();
 	}
 
+	setTrace(trace: RunSession["trace"]): void {
+		if (trace === this.trace) return;
+		this.trace = trace;
+		this.onTrace?.();
+	}
+
 	/** Hides or shows the output panel, without touching the output itself. */
 	conceal(hidden: boolean): void {
 		if (this.concealed === hidden) return;
@@ -169,6 +180,7 @@ export class RunSession implements RunSink {
 		this.html = null;
 		this.source = null;
 		this.page = null;
+		this.setTrace(null);
 		this.pageSeq++;
 		this.exit = null;
 		this.status = "idle";
@@ -210,6 +222,8 @@ export class SessionStore {
 	private privateRuns = new Set<RunSession>();
 	/** Bumped by stopAll(), so "Run all" loops know to stop starting new blocks. */
 	stopGeneration = 0;
+	/** Called when a session's Trace counts come or go. */
+	onTrace?: () => void;
 
 	constructor(private maxChars: () => number) {}
 
@@ -220,6 +234,7 @@ export class SessionStore {
 			const now = Date.now();
 			if (now - this.lastPrune > 60_000) this.prune(now);
 			s = new RunSession(key, this.maxChars(), (unused) => this.release(unused));
+			s.onTrace = () => this.onTrace?.();
 			this.sessions.set(key, s);
 		}
 		return s;

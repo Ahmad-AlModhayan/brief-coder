@@ -87,6 +87,26 @@ print([n * n for n in range(5)])
 - Output stays when you switch between Live Preview and Reading view. Clear it with **×**, or with **Clear all outputs in this note**.
 - Code blocks run in the note's folder, so `open("data.csv")` reads a file next to the note. Settings can switch this to a temporary folder.
 
+### Trace
+
+**Trace** (beside Run, on Python, JavaScript and C blocks, desktop) runs the block and shows how many times each line ran, in a column beside its lines in Reading view and in front of each line in Live Preview. A loop header counts its tests, so `for i in range(3):` shows 4. Lines with code that never ran show 0 (Python and C); lines without code show nothing. The counts stay until the next Run or Trace, or **×**; nothing is written to the note.
+
+````markdown
+```c call="sum_to(n)" n="1,10,100"
+int sum_to(int k) {
+    int s = 0;
+    for (int i = 1; i <= k; i++)
+        s += i;
+    return s;
+}
+```
+````
+
+- `n="1,10,100"` runs the block once per value (up to 8 whole numbers) and shows the counts side by side, one column per value, in that order. In Python and JavaScript `n` is a global variable (a block that sets its own `n` wins). In C, `n` is an `int` in the `main` Trace writes, so it works with `call=` or with bare statements, not in a block that has its own `main`.
+- `call="sum_to(5)"` runs a fragment: after the block, the call runs and its value is printed (nothing for a C `void` function, or a Python `None` / JavaScript `undefined`). In C this means no `main` is needed. The call must be one plain call: a name, then names, numbers or strings in parentheses (`call='greet("Ann", 2)'`). Anything else is refused, and the dialog that asks before running shows the call and the `n` values with the code.
+- How the counts are made: Python with `sys.settrace`, JavaScript with V8's precise coverage in Node.js (Trace always uses Node, also when JavaScript otherwise runs in the app), C with `gcc --coverage` (or clang) and `gcov` (or `llvm-cov gcov`). In JavaScript a line shows the count of the block its first code is in, and a function's first line shows how many times it was called; Python shows the `def` line once, when the function is defined.
+- Each run's output shows in the output panel, under a `── n = 10 ──` line per value. The time limit and Stop work as for Run, and the input box feeds a program that reads input.
+
 ### Trusted folders
 
 By default the whole vault is trusted (`/`), and code runs when you press Run, as in earlier versions. If your vault holds notes from other people (a shared or synced folder, an imported vault), list only your own folders in **Settings → Brief Coder → Trusted folders**. Code in any other note then shows the code and asks first. **Run all code blocks in this note** always asks once, and names what will run. **Ask before running** makes every run ask, wherever the note is.

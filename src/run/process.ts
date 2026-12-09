@@ -351,6 +351,8 @@ export interface ProcessRunOptions {
 	env?: NodeJS.ProcessEnv;
 	sink: RunSink;
 	onCommand?: (display: string) => void;
+	/** Reads what the program left in its folder (Trace's counts) after it ends, before the folder is removed. Not after Stop. */
+	afterRun?: (dir: string) => Promise<void>;
 }
 
 const CACHE_DAYS = 14;
@@ -486,28 +488,34 @@ export async function startProcessRun(o: ProcessRunOptions): Promise<RunHandle> 
 			});
 		});
 
+	const runAll = async (): Promise<RunExit> => {
+		if (recipe.compile) {
+			const tried = candidates(lang, o.settings, "compile");
+			const compiler = resolveCommand(tried, env);
+			if (!compiler) return { code: null, error: notFoundMessage(lang, tried) };
+			o.onCommand?.(compiler.display);
+			const compiled = await runOne(compiler.exe, [...compiler.pre, ...expandArgs(recipe.compile.args, vars)]);
+			if (stopped || compiled.error || compiled.code !== 0) return compiled;
+			return await runOne(out, expandArgs(recipe.args, vars));
+		}
+		const tried = candidates(lang, o.settings, "run");
+		const cmd = resolveCommand(tried, env);
+		if (!cmd) return { code: null, error: notFoundMessage(lang, tried) };
+		o.onCommand?.(cmd.display);
+		const args = [...cmd.pre, ...(o.preArgs ?? []), ...expandArgs(recipe.args, vars)];
+		const stdinText = recipe.sourceViaStdin ? await fs.promises.readFile(file, "utf8") : undefined;
+		const exit = await runOne(cmd.exe, args, stdinText);
+		if (!stopped && exit.code !== 0) {
+			const hint = recipe.hints?.find(([re]) => re.test(errTail));
+			if (hint) o.sink.write("info", `\n${hint[1]}\n`);
+		}
+		return exit;
+	};
+
 	const done = (async (): Promise<RunExit> => {
 		try {
-			if (recipe.compile) {
-				const tried = candidates(lang, o.settings, "compile");
-				const compiler = resolveCommand(tried, env);
-				if (!compiler) return { code: null, error: notFoundMessage(lang, tried) };
-				o.onCommand?.(compiler.display);
-				const compiled = await runOne(compiler.exe, [...compiler.pre, ...expandArgs(recipe.compile.args, vars)]);
-				if (stopped || compiled.error || compiled.code !== 0) return compiled;
-				return await runOne(out, expandArgs(recipe.args, vars));
-			}
-			const tried = candidates(lang, o.settings, "run");
-			const cmd = resolveCommand(tried, env);
-			if (!cmd) return { code: null, error: notFoundMessage(lang, tried) };
-			o.onCommand?.(cmd.display);
-			const args = [...cmd.pre, ...(o.preArgs ?? []), ...expandArgs(recipe.args, vars)];
-			const stdinText = recipe.sourceViaStdin ? await fs.promises.readFile(file, "utf8") : undefined;
-			const exit = await runOne(cmd.exe, args, stdinText);
-			if (!stopped && exit.code !== 0) {
-				const hint = recipe.hints?.find(([re]) => re.test(errTail));
-				if (hint) o.sink.write("info", `\n${hint[1]}\n`);
-			}
+			const exit = await runAll();
+			if (!stopped && o.afterRun && file) await o.afterRun(path.dirname(file));
 			return exit;
 		} finally {
 			fs.promises.rm(tmp, { recursive: true, force: true }).catch(() => undefined);
