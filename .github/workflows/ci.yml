@@ -19,6 +19,7 @@ jobs:
       # Raised for notebooks (#3, #14). The read-only view took main.js to 123 KB (20.7 KB of it new);
       # 150 KiB left about 30 KB for notebook editing (#15). Raised to 200 KiB for the sites work (#31):
       # groups A and B took main.js to about 167 KB, leaving room for Node servers (#36) and Trace (#38).
-      - name: Size budget (main.js under 200 KiB)
-        run: node -e "const s=require('fs').statSync('main.js').size; console.log('main.js', s, 'bytes'); if (s > 204800) process.exit(1)"
+      # Raised to 240 KiB when PDO/Node servers (#35, #36) and Trace (#38) took it to about 211 KB.
+      - name: Size budget (main.js under 240 KiB)
+        run: node -e "const s=require('fs').statSync('main.js').size; console.log('main.js', s, 'bytes'); if (s > 245760) process.exit(1)"
       - run: npm run test:unit

@@ -54,6 +54,16 @@ export function listensOnPort(code: string): boolean {
 	return /\.listen\s*\(/.test(codeOnly(code));
 }
 
+/**
+ * A block that starts a server: it listens itself, or it loads a file of the note (`./app`) and one of
+ * the note's JavaScript files listens. Either way it gets the preload that binds to 127.0.0.1.
+ */
+export function startsServer(code: string, files: readonly { path: string; code: string }[]): boolean {
+	if (listensOnPort(code)) return true;
+	const loadsLocal = /\brequire\s*\(\s*["']\.\.?\/|\bfrom\s*["']\.\.?\/|\bimport\s*\(?\s*["']\.\.?\//.test(code);
+	return loadsLocal && files.some((f) => /\.[cm]?js$/i.test(f.path) && listensOnPort(f.code));
+}
+
 /** ES module syntax (`import … from`, `export`), for the file's extension. */
 export function isEsm(code: string): boolean {
 	return /^\s*(?:import\s*[\w*{"'`]|export\s)/m.test(codeOnly(code));
@@ -338,7 +348,7 @@ export async function nodeNeeds(code: string, files: readonly { path: string; co
 	const sources = [code, ...files.filter((f) => /\.[cm]?js$/i.test(f.path)).map((f) => f.code)];
 	const packages = Array.from(new Set(sources.flatMap((s) => importedPackages(s, isBuiltin)))).sort();
 	const cacheDir = packageCacheDir(process.platform, process.env, os.homedir(), path.join);
-	return { listens: listensOnPort(code), packages, missing: packages.filter((p) => !installedIn(cacheDir, p, fs, path)), cacheDir };
+	return { listens: startsServer(code, files), packages, missing: packages.filter((p) => !installedIn(cacheDir, p, fs, path)), cacheDir };
 }
 
 /** The node command for a server: the JavaScript command from settings when it is node, else `node` on the PATH. */

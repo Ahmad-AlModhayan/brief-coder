@@ -89,7 +89,11 @@ export function isPhpPage(code: string): boolean {
  */
 export function usesWebRoot(lang: { id: string; inApp?: string }, info: FenceInfo, code: string): boolean {
 	if (info.file !== undefined || lang.inApp === "html") return true;
-	if (lang.id === "php") return isPhpPage(code);
+	// PHP that connects with PDO runs from the web root (the stand-in is there), even on the command line.
+	if (lang.id === "php") return isPhpPage(code) || /\bnew\s+\\?PDO\s*\(|\bextends\s+\\?PDO\b/i.test(code);
+	// So do Node servers and blocks with packages. Any require or import counts here: listing the note's
+	// other files in "Ask before running" when they might not load is the safe side.
+	if (lang.id === "javascript" && /\.listen\s*\(|\brequire\s*\(|^\s*import\b|\bimport\s*\(/m.test(code)) return true;
 	return lang.inApp === "js" && runsInPage(info, code);
 }
 

@@ -7,7 +7,7 @@ import * as net from "node:net";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import { languageForFence } from "../src/languages";
-import { ensurePackages, importedPackages, isEsm, listensOnPort, packageCacheDir, packageOf } from "../src/run/nodeServer";
+import { ensurePackages, importedPackages, isEsm, listensOnPort, packageCacheDir, packageOf, startsServer } from "../src/run/nodeServer";
 import { BlockContext, startRun } from "../src/run/runner";
 import { RunSession } from "../src/run/session";
 import { siteBlocks, siteFiles } from "../src/run/site";
@@ -16,6 +16,16 @@ import { DEFAULT_SETTINGS } from "../src/settings";
 import { parseFenceInfo } from "../src/util/fence";
 
 const builtin = (n: string) => ["fs", "path", "http", "node:fs", "node:http", "events"].includes(n);
+
+describe("a server in another file of the note", () => {
+	it("a block that loads a note file which listens is a server too, so it gets the 127.0.0.1 preload", () => {
+		const files = [{ path: "app.js", code: 'require("http").createServer(h).listen(3000, "0.0.0.0");' }, { path: "lib/util.js", code: "module.exports = 1;" }];
+		assert.equal(startsServer('require("./app");', files), true);
+		assert.equal(startsServer('import "./app.js";', files), true);
+		assert.equal(startsServer('require("./lib/util");', [files[1]]), false);
+		assert.equal(startsServer("console.log(1)", files), false);
+	});
+});
 
 describe("what a Node block needs", () => {
 	it("a block that calls .listen( is a server; one that mentions it in a comment or a string isn't", () => {

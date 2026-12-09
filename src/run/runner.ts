@@ -155,7 +155,8 @@ export async function startRun(o: StartRunOptions): Promise<void> {
 				session.handle = { stop: () => stopInstall?.(), done: new Promise<RunExit>(() => undefined) };
 				const why = await nodeRun.ensurePackages({
 					missing: needs.missing,
-					ask: (names) => (b.askInstall ? b.askInstall(names, needs.cacheDir) : Promise.resolve(false)),
+					// Stop pressed while the prompt was open: no install, whatever the answer.
+					ask: async (names) => (b.askInstall ? await b.askInstall(names, needs.cacheDir) : false) && !session.cancelled,
 					install: async (names) => nodeRun.npmInstall({ dir: needs.cacheDir, names, env: await runEnv(), write: (x) => session.write("info", x), onStart: (s) => (stopInstall = s) }),
 				});
 				session.handle = null;
@@ -246,7 +247,8 @@ export async function startRun(o: StartRunOptions): Promise<void> {
 			kept = true;
 			// Predict waits for a server's page; a server that answered with text, not a page, is done once it has.
 			if (o.closeStdin && handle.ready) {
-				await handle.ready;
+				// A server that never reports a port (it listens on a pipe, or node runs through a wrapper) mustn't hold Predict forever.
+				await Promise.race([handle.ready, new Promise<void>((r) => window.setTimeout(r, 15_000))]);
 				if (session.html === null && session.running) {
 					handle.finish?.();
 					end(await handle.done);

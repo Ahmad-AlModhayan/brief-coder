@@ -147,8 +147,8 @@ export class OutputView {
 		let cls: string;
 		switch (s.status) {
 			case "running":
-				// A JavaScript page stays live until Stop (#34): say so, rather than count seconds that mean nothing.
-				text = s.scriptPage && s.html !== null ? t("{name} page is live", { name: s.label }) : t("Running {name}… {time}", { name: s.label, time: formatDuration(Date.now() - s.startedAt) });
+				// A JavaScript page (#34) or a Node server's page (#36) stays live until Stop: say so, rather than count seconds that mean nothing.
+				text = (s.scriptPage || s.page) && s.html !== null ? t("{name} page is live", { name: s.label }) : t("Running {name}… {time}", { name: s.label, time: formatDuration(Date.now() - s.startedAt) });
 				cls = "running";
 				break;
 			case "done":

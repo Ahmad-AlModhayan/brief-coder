@@ -138,6 +138,11 @@ describe("DOM detection", () => {
 		assert.equal(usesWebRoot({ id: "javascript", inApp: "js" }, parseFenceInfo("js"), "1 + 1"), false);
 		assert.equal(usesWebRoot(py, parseFenceInfo('python file="main.py"'), "print(1)"), true);
 		assert.equal(usesWebRoot(py, parseFenceInfo("python"), "print(1)"), false);
+		// Blocks that run from the web root since PDO and Node servers (#35, #36): the dialog must list the other files they can load.
+		assert.equal(usesWebRoot(php, parseFenceInfo("php"), '$x = fgets(STDIN); $db = new PDO("mysql:host=localhost");'), true);
+		assert.equal(usesWebRoot({ id: "javascript", inApp: "js" }, parseFenceInfo("js"), 'require("http").createServer(h).listen(3000)'), true);
+		assert.equal(usesWebRoot({ id: "javascript", inApp: "js" }, parseFenceInfo("js"), 'const app = require("./app");'), true);
+		assert.equal(usesWebRoot({ id: "javascript", inApp: "js" }, parseFenceInfo("js"), 'import express from "express";'), true);
 	});
 	it("PHP that reads its command-line arguments stays a command-line program", () => {
 		assert.equal(isPhpPage("echo $argv[1];"), false);
