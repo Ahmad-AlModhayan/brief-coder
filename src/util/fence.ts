@@ -42,7 +42,9 @@ const QUOTE_MARK = /^[ \t]*>[ \t]?/;
  * Finds top-level (or list-nested) fenced code blocks. Blocks inside blockquotes/callouts are skipped,
  * unless `quoted` is set (used to collect a note's web files, which may sit in a callout).
  */
-export function findFencedBlocks(lines: readonly string[], quoted = false): FencedBlock[] {
+export function findFencedBlocks(input: readonly string[], quoted = false): FencedBlock[] {
+	// A note saved with Windows line endings splits on "\n" with a "\r" left on each line.
+	const lines = input.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
 	const blocks: FencedBlock[] = [];
 	let i = 0;
 	while (i < lines.length) {
@@ -161,4 +163,15 @@ export function blockKeys(path: string, blocks: readonly FencedBlock[]): string[
 /** Returns the block containing the given 0-based line, if any. */
 export function blockAtLine(blocks: readonly FencedBlock[], line: number): FencedBlock | undefined {
 	return blocks.find((b) => line >= b.startLine && line <= b.endLine);
+}
+
+/**
+ * The one block of a note with this language and code: how a rendered block finds its source when
+ * Obsidian gives no section for it, so its fence attributes (`file=`, `call=`, `n=`) still apply.
+ * Two blocks with the same code are left unmatched rather than guessed.
+ */
+export function blockByCode<T extends FencedBlock>(blocks: readonly T[], lang: string, code: string): T | undefined {
+	const text = code.replace(/\n$/, "");
+	const hits = blocks.filter((b) => b.code === text && b.lang.toLowerCase() === lang.toLowerCase());
+	return hits.length === 1 ? hits[0] : undefined;
 }

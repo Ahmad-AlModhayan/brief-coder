@@ -1,10 +1,15 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { blockAtLine, blockKeys, findFencedBlocks, hashString, parseFenceInfo } from "../src/util/fence";
+import { blockAtLine, blockByCode, blockKeys, findFencedBlocks, hashString, parseFenceInfo } from "../src/util/fence";
 
 const lines = (s: string) => s.split("\n");
 
 describe("findFencedBlocks", () => {
+	it("reads a note with Windows line endings (CRLF) the same as one with LF", () => {
+		const crlf = findFencedBlocks(lines('```py call="f(1)"\r\ndef f(a):\r\n    return a\r\n```\r\n'));
+		assert.deepEqual(crlf, findFencedBlocks(lines('```py call="f(1)"\ndef f(a):\n    return a\n```\n')));
+		assert.equal(crlf.length, 1);
+	});
 	it("finds backtick and tilde blocks with their language and code", () => {
 		const blocks = findFencedBlocks(lines("# Title\n```python\nprint(1)\nprint(2)\n```\ntext\n~~~js\nconsole.log(1)\n~~~"));
 		assert.equal(blocks.length, 2);
@@ -106,5 +111,13 @@ describe("block identity", () => {
 		assert.equal(blockAtLine(blocks, 2)?.lang, "js");
 		assert.equal(blockAtLine(blocks, 3)?.lang, "js");
 		assert.equal(blockAtLine(blocks, 4), undefined);
+	});
+
+	it("finds a rendered block by its code when the section isn't known, keeping its fence attributes", () => {
+		const blocks = findFencedBlocks(lines('```python\nx = 1\n```\n```python call="square(4)"\ndef square(a):\n    return a * a\n```\n```py\nsame\n```\n```py\nsame\n```'));
+		assert.equal(blockByCode(blocks, "python", "def square(a):\n    return a * a")?.info, 'python call="square(4)"');
+		assert.equal(blockByCode(blocks, "python", "def square(a):\n    return a * a\n")?.info, 'python call="square(4)"'); // the DOM's closing newline
+		assert.equal(blockByCode(blocks, "py", "same"), undefined); // two blocks match: no guess
+		assert.equal(blockByCode(blocks, "js", "x = 1"), undefined); // another language
 	});
 });

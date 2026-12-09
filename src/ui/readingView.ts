@@ -1,8 +1,8 @@
-import { MarkdownPostProcessorContext, MarkdownRenderChild, Notice } from "obsidian";
+import { MarkdownPostProcessorContext, MarkdownRenderChild, MarkdownView, Notice } from "obsidian";
 import { t } from "../i18n";
 import type CoderPlugin from "../main";
 import { isDecoratedFence } from "../languages";
-import { FencedBlock, blockKeys, findFencedBlocks, hashString } from "../util/fence";
+import { FencedBlock, blockByCode, blockKeys, findFencedBlocks, hashString } from "../util/fence";
 
 interface KeyedBlock extends FencedBlock {
 	key: string;
@@ -51,13 +51,16 @@ export function readingViewProcessor(plugin: CoderPlugin) {
 			);
 		}
 		const useSource = sourceBlocks.length === pres.length;
+		// No section (Obsidian sometimes gives none): find each block in the open note by its code instead.
+		const whole = useSource ? null : openNoteText(plugin, ctx.sourcePath);
+		const noteBlocks = whole === null ? [] : parseNote(ctx.sourcePath, whole);
 
 		pres.forEach((pre, i) => {
 			const host = pre.parentElement;
 			if (!host || host.querySelector(":scope > .coder-reading")) return;
 			const code = pre.querySelector(":scope > code") as HTMLElement;
 			const domLang = /(?:^|\s)language-(\S+)/.exec(code.className)?.[1] ?? "";
-			const src = useSource ? sourceBlocks[i] : null;
+			const src = useSource ? sourceBlocks[i] : (blockByCode(noteBlocks, domLang, code.textContent ?? "") ?? null);
 			const fence = src ? src.lang : domLang;
 			if (!isDecoratedFence(fence)) return;
 			const text = src ? src.code : (code.textContent ?? "").replace(/\n$/, "");
@@ -78,6 +81,15 @@ export function readingViewProcessor(plugin: CoderPlugin) {
 			ctx.addChild(new BarChild(wrapper, unmount));
 		});
 	};
+}
+
+/** The text of the note as an open view holds it, or null when no view has it open (an embed of another note). */
+function openNoteText(plugin: CoderPlugin, path: string): string | null {
+	for (const leaf of plugin.app.workspace.getLeavesOfType("markdown")) {
+		const view = leaf.view;
+		if (view instanceof MarkdownView && view.file?.path === path) return view.getViewData();
+	}
+	return null;
 }
 
 function decorateInlineCode(el: HTMLElement): void {
