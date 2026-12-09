@@ -410,7 +410,8 @@ export async function startProcessRun(o: ProcessRunOptions): Promise<RunHandle> 
 		throw new Error(`${lang.name} only runs on ${recipe.platforms.map((p) => names[p]).join(" / ")}.`);
 	}
 	const env = o.env ? { ...(await runEnv()), ...o.env } : await runEnv();
-	const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "brief-coder-"));
+	// The long form of the path, as programs print it (no Windows short names like RUNNER~1).
+	const tmp = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), "brief-coder-")));
 	let file = o.filePath;
 	if (!file) {
 		const source = o.source ?? "";

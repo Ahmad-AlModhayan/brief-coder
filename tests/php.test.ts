@@ -189,6 +189,34 @@ describe("PHP pages", () => {
 		await registry.stop("warn.md");
 	});
 
+	it("a temp folder with a Windows short name (RUNNER~1) still cuts the web root from warnings", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		if (process.platform !== "win32") return t.skip("short names are a Windows thing");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { execFileSync } = await import("node:child_process");
+		const long = fs.mkdtempSync(path.join(os.tmpdir(), "brief-coder-long-folder-name-"));
+		const short = execFileSync("powershell", ["-NoProfile", "-Command", `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${long}').ShortPath`], { encoding: "utf8" }).trim();
+		if (!short.includes("~")) {
+			fs.rmSync(long, { recursive: true, force: true });
+			return t.skip("this volume makes no short names");
+		}
+		const saved = { TEMP: process.env.TEMP, TMP: process.env.TMP };
+		process.env.TEMP = process.env.TMP = short;
+		try {
+			// PHP prints the long path; the plugin must cut that one, not the short one os.tmpdir() gives.
+			const { session } = await runNote('```php file="w.php"\n<?php echo $undefined; ?>ok\n```', 0, "short.md");
+			const err = session.buffer.chunks.filter((c) => c.kind === "err").map((c) => c.text).join("");
+			assert.match(err, /Undefined variable \$undefined in w\.php on line 1/);
+			assert.doesNotMatch(err, /brief-coder-site/);
+		} finally {
+			process.env.TEMP = saved.TEMP;
+			process.env.TMP = saved.TMP;
+			await registry.stop("short.md");
+			fs.rmSync(long, { recursive: true, force: true });
+		}
+	});
+
 	it("the web root follows the note: a removed file is gone on the next run", { timeout: 60_000 }, async (t) => {
 		if (!(await available("php"))) return t.skip("PHP isn't installed here");
 		const two = '```php file="a.php"\n<?php echo is_file("b.php") ? "b there" : "no b";\n```\n```php file="b.php"\n<?php echo 1;\n```';

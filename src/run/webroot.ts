@@ -45,7 +45,8 @@ export class SiteRegistry {
 		site.refs++;
 		const build = async (): Promise<void> => {
 			if (!site.base || !fs.existsSync(site.base)) {
-				site.base = await fs.promises.mkdtemp(path.join(os.tmpdir(), "brief-coder-site-"));
+				// The long form of the path (no Windows short names like RUNNER~1): it is what PHP prints, so it can be cut from output.
+				site.base = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), "brief-coder-site-")));
 				holdTemp(site.base, true);
 				site.root = path.join(site.base, "www");
 				site.sessionDir = path.join(site.base, "sessions");
