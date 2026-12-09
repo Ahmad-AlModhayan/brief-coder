@@ -211,10 +211,19 @@ export class OutputView {
 		if (s.pageSeq === this.previewSeq && this.previewSource === this.showSource) return;
 		const html = s.html;
 		// A page on screen that gives way to another rendered page stays until the new one has loaded.
-		const keep = html !== null && !this.showSource && this.frame && this.previewWrap && !this.previewObserver ? { wrap: this.previewWrap, frame: this.frame } : null;
-		if (keep) {
-			this.frame = null;
-			this.previewWrap = null;
+		// Only in a panel that is showing (a hidden view's page waits to be seen, so it doesn't load and log twice);
+		// while a page is already waiting to take over, the one on screen stays and the waiting one is dropped.
+		let keep: { wrap: HTMLElement; frame: PageFrame } | null = null;
+		if (html !== null && !this.showSource) {
+			if (this.outgoing) {
+				(this.outgoing.wrap.ownerDocument.defaultView ?? window).clearTimeout(this.outgoing.timer);
+				keep = { wrap: this.outgoing.wrap, frame: this.outgoing.frame };
+				this.outgoing = null;
+			} else if (this.frame && this.previewWrap && !this.previewObserver && this.previewWrap.offsetParent !== null) {
+				keep = { wrap: this.previewWrap, frame: this.frame };
+				this.frame = null;
+				this.previewWrap = null;
+			}
 		}
 		this.removePreview();
 		this.previewSeq = s.pageSeq;
@@ -234,7 +243,8 @@ export class OutputView {
 				this.dropOutgoing();
 				wrap.removeClass("is-pending");
 			};
-			this.outgoing = { ...keep, timer: window.setTimeout(swap, 3000) }; // a page that never says it loaded still shows
+			const win = wrap.ownerDocument.defaultView ?? window;
+			this.outgoing = { ...keep, timer: win.setTimeout(swap, 3000) }; // a page that never says it loaded still shows
 			this.loadPreview(wrap, html, swap);
 			return;
 		}
@@ -254,7 +264,8 @@ export class OutputView {
 	private loadPreview(wrap: HTMLElement, html: string, onLoaded?: () => void): void {
 		const s = this.session;
 		const control = s.page;
-		this.frame = new PageFrame({
+		// Only the current page speaks: a page on its way out sends no output and follows no links.
+		const frame: PageFrame = (this.frame = new PageFrame({
 			wrap,
 			title: control ? t("PHP page") : t("HTML preview"),
 			html,
@@ -265,19 +276,19 @@ export class OutputView {
 			autoHeight: true,
 			eager: !!onLoaded,
 			onLoaded,
-			onOutput: (kind, text) => s.write(kind, text),
-			onNav: control ? (nav) => void control.navigate(nav.url, nav.method, nav.fields) : undefined,
+			onOutput: (kind, text) => this.frame === frame && s.write(kind, text),
+			onNav: control ? (nav) => void (this.frame === frame && control.navigate(nav.url, nav.method, nav.fields)) : undefined,
 			onWaiting: () => this.syncInput(),
 			onReplay: () => {
 				s.buffer.clear();
 				s.notifyNow();
 			},
-		});
+		}));
 	}
 
 	private dropOutgoing(): void {
 		if (!this.outgoing) return;
-		window.clearTimeout(this.outgoing.timer);
+		(this.outgoing.wrap.ownerDocument.defaultView ?? window).clearTimeout(this.outgoing.timer);
 		this.outgoing.frame.destroy();
 		this.outgoing.wrap.remove();
 		this.outgoing = null;
