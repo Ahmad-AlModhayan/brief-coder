@@ -381,10 +381,13 @@ export async function pruneTemp(now = Date.now()): Promise<number> {
 		removed++;
 	};
 	const tmp = os.tmpdir();
+	// Folders in use are known by name: they sit right in the temp folder, whose path may be spelled
+	// differently (macOS /var is /private/var; Windows has short names like RUNNER~1).
+	const live = new Set(Array.from(liveTemp, (d) => path.basename(d)));
 	// "obsidian-coder-…" folders are from before the rename (1.0.x); they're cleaned up the same way.
 	for (const name of await fs.promises.readdir(tmp).catch(() => [] as string[])) {
 		const dir = path.join(tmp, name);
-		if (/^(?:brief|obsidian)-coder-(?!cache$)/.test(name) && !liveTemp.has(dir)) await rmIfOld(dir, 24 * 3600_000);
+		if (/^(?:brief|obsidian)-coder-(?!cache$)/.test(name) && !live.has(name)) await rmIfOld(dir, 24 * 3600_000);
 	}
 	for (const cache of [CACHE_DIR, "obsidian-coder-cache"].map((d) => path.join(tmp, d))) {
 		for (const lang of await fs.promises.readdir(cache).catch(() => [] as string[])) {
@@ -410,7 +413,8 @@ export async function startProcessRun(o: ProcessRunOptions): Promise<RunHandle> 
 		throw new Error(`${lang.name} only runs on ${recipe.platforms.map((p) => names[p]).join(" / ")}.`);
 	}
 	const env = o.env ? { ...(await runEnv()), ...o.env } : await runEnv();
-	const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "brief-coder-"));
+	// The long form of the path, as programs print it (no Windows short names like RUNNER~1).
+	const tmp = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), "brief-coder-")));
 	let file = o.filePath;
 	if (!file) {
 		const source = o.source ?? "";

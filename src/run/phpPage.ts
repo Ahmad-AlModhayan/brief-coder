@@ -2,7 +2,7 @@
 import type { LanguageDef } from "../languages";
 import type { CoderSettings } from "../settings";
 import { t } from "../i18n";
-import { PageResult, RequestSpec, cutPaths, emptyRequest, looksLikeHtml, pagePath, takeErrors } from "./php";
+import { PageResult, RequestSpec, cutPaths, emptyRequest, looksLikeHtml, pagePath, styledPage, takeErrors } from "./php";
 import type { PageControl, RunExit, RunHandle, RunSession } from "./session";
 import type { Site, SiteRegistry } from "./webroot";
 
@@ -50,7 +50,10 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 		}
 	};
 
-	const show = (r: PageResult): number => {
+	/** Counts pages, so one whose stylesheets come late can't replace a newer one. */
+	let shown = 0;
+	const show = async (r: PageResult): Promise<number> => {
+		const seq = ++shown;
 		const [where, query = ""] = r.url.split(/\?(.*)/s);
 		last = { method: r.method, path: pagePath(where), query, fields: last.fields, cookies: "" };
 		control.request = last;
@@ -59,7 +62,11 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 		if (chain) session.write("info", chain);
 		if (errors.length) session.write("err", `${errors.join("\n")}\n`);
 		const html = looksLikeHtml(text, r.contentType);
-		if (html) session.setPage(text, text);
+		// Source shows the page as PHP sent it; the frame gets its stylesheets inline (Obsidian's style rule).
+		if (html) {
+			const styled = await styledPage(server, text, r.url, { maxBytes: session.buffer.maxChars, jar });
+			if (seq === shown) session.setPage(styled, text);
+		}
 		else {
 			session.setPage(null);
 			if (text.trim()) session.write("out", text);
@@ -76,7 +83,7 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 		session.buffer.clear();
 		last = spec;
 		try {
-			show(await fetchPage(spec));
+			await show(await fetchPage(spec));
 		} catch (e) {
 			session.setPage(null);
 			session.write("err", `${e instanceof Error ? e.message : String(e)}\n`);
@@ -115,7 +122,7 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 			return { code: 0 };
 		}
 		try {
-			const status = show(await fetchPage(last));
+			const status = await show(await fetchPage(last));
 			return { code: status >= 500 ? 1 : 0 };
 		} catch (e) {
 			if (stopping) {

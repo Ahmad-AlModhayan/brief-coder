@@ -380,7 +380,7 @@ export default class CoderPlugin extends Plugin {
 	private askInstall(names: string[], folder: string): Promise<boolean> {
 		return ask(
 			this.app,
-			t("Install {n} npm packages?", { n: names.length }),
+			names.length === 1 ? t("Install the npm package {name}?", { name: names[0] }) : t("Install {n} npm packages?", { n: names.length }),
 			t("The block uses packages that aren't installed: {names}. Brief Coder can install them with npm into its cache folder ({folder}) and reuse them in later runs. Packages run on your computer with your permissions.", {
 				names: names.join(", "),
 				folder,

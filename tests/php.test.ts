@@ -8,7 +8,7 @@ import * as http from "node:http";
 import * as net from "node:net";
 import { after, describe, it } from "node:test";
 import { languageById } from "../src/languages";
-import { cookieHeader, emptyRequest, formBody, looksLikeHtml, pagePath, requestPath, storeCookies, takeErrors } from "../src/run/php";
+import { cookieHeader, emptyRequest, formBody, iniArg, looksLikeHtml, pagePath, requestPath, storeCookies, takeErrors } from "../src/run/php";
 import { detect, pruneTemp } from "../src/run/process";
 import { BlockContext, startRun } from "../src/run/runner";
 import { RunSession } from "../src/run/session";
@@ -187,6 +187,34 @@ describe("PHP pages", () => {
 		assert.doesNotMatch(err, /brief-coder-site/);
 		assert.match(session.html ?? "", /<p>top<\/p><p>end<\/p>/);
 		await registry.stop("warn.md");
+	});
+
+	it("a temp folder with a Windows short name (RUNNER~1) still cuts the web root from warnings", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		if (process.platform !== "win32") return t.skip("short names are a Windows thing");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { execFileSync } = await import("node:child_process");
+		const long = fs.mkdtempSync(path.join(os.tmpdir(), "brief-coder-long-folder-name-"));
+		const short = execFileSync("powershell", ["-NoProfile", "-Command", `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${long}').ShortPath`], { encoding: "utf8" }).trim();
+		if (!short.includes("~")) {
+			fs.rmSync(long, { recursive: true, force: true });
+			return t.skip("this volume makes no short names");
+		}
+		const saved = { TEMP: process.env.TEMP, TMP: process.env.TMP };
+		process.env.TEMP = process.env.TMP = short;
+		try {
+			// PHP prints the long path; the plugin must cut that one, not the short one os.tmpdir() gives.
+			const { session } = await runNote('```php file="w.php"\n<?php echo $undefined; ?>ok\n```', 0, "short.md");
+			const err = session.buffer.chunks.filter((c) => c.kind === "err").map((c) => c.text).join("");
+			assert.match(err, /Undefined variable \$undefined in w\.php on line 1/);
+			assert.doesNotMatch(err, /brief-coder-site/);
+		} finally {
+			process.env.TEMP = saved.TEMP;
+			process.env.TMP = saved.TMP;
+			await registry.stop("short.md");
+			fs.rmSync(long, { recursive: true, force: true });
+		}
 	});
 
 	it("the web root follows the note: a removed file is gone on the next run", { timeout: 60_000 }, async (t) => {
@@ -482,5 +510,30 @@ describe("blocks marked file= in other languages", () => {
 		assert.equal(out, "py 42\n");
 		await new Promise((r) => setTimeout(r, 300));
 		assert.equal(registry.has("py.md"), false, "the web root is removed once the run is over");
+	});
+});
+
+describe("PHP settings that name a path", () => {
+	// PHP reads `-d name=value` as ini syntax, where `~` is an operator, so a Windows short path such as
+	// C:\Users\RUNNER~1\AppData\Local\Temp broke the session folder and the PDO stand-in (#47's CI run).
+	it("quotes the value, so a path with ~ reaches PHP as written", async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { execFileSync } = await import("node:child_process");
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bc-"));
+		const odd = path.join(dir, "RUNNER~1");
+		fs.mkdirSync(odd);
+		const pre = path.join(odd, "pre.php");
+		fs.writeFileSync(pre, "<?php echo 'pre:';");
+		const main = path.join(odd, "main.php");
+		fs.writeFileSync(main, "<?php echo 'ok';"); // auto_prepend_file applies to a script file, not to -r
+		try {
+			assert.equal(iniArg("auto_prepend_file", pre), `auto_prepend_file="${pre}"`);
+			const out = execFileSync("php", ["-d", iniArg("auto_prepend_file", pre), main], { encoding: "utf8" });
+			assert.equal(out, "pre:ok");
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

@@ -204,7 +204,7 @@ export interface NodeServerHandle extends RunHandle {
 /** Starts the server block; the handle is live until Stop, or until the program ends by itself. */
 export async function startNodeServer(o: NodeServerOptions): Promise<NodeServerHandle> {
 	const { loadNode, spawnSmart, isWin, killTree } = await import("./process");
-	const { PhpServer, cutPaths, emptyRequest, looksLikeHtml, pagePath } = await import("./php");
+	const { PhpServer, cutPaths, emptyRequest, looksLikeHtml, pagePath, styledPage } = await import("./php");
 	const { fs, path } = await loadNode();
 	const { session } = o;
 	const shim = path.join(o.base, "brief-coder-listen.cjs");
@@ -253,6 +253,7 @@ export async function startNodeServer(o: NodeServerOptions): Promise<NodeServerH
 	};
 
 	let last: RequestSpec = emptyRequest("");
+	let shown = 0;
 	const show = async (spec: RequestSpec): Promise<void> => {
 		if (!server || exited) {
 			session.write("err", `${t("The server is stopped. Run the block again to start it.")}\n`);
@@ -263,7 +264,12 @@ export async function startNodeServer(o: NodeServerOptions): Promise<NodeServerH
 			const [where, query = ""] = r.url.split(/\?(.*)/s);
 			last = { method: r.method, path: pagePath(where), query, fields: spec.fields, cookies: "" };
 			control.request = last;
-			if (looksLikeHtml(r.body, r.contentType)) session.setPage(r.body, r.body);
+			if (looksLikeHtml(r.body, r.contentType)) {
+				// Counted, so a page whose stylesheets come late can't replace a newer one.
+				const seq = ++shown;
+				const styled = await styledPage(server, r.body, r.url, { maxBytes: session.buffer.maxChars });
+				if (seq === shown) session.setPage(styled, r.body);
+			}
 			else {
 				session.setPage(null);
 				if (r.body.trim()) session.write("out", r.body.endsWith("\n") ? r.body : `${r.body}\n`);

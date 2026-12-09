@@ -4,7 +4,9 @@ Each release is on the [releases page](https://github.com/Ahmad-AlModhayan/brief
 `manifest.json`, `styles.css` and `coder-bridge.mjs` attached. Versions follow [Semantic Versioning](https://semver.org/);
 tags have no `v` prefix, as Obsidian requires.
 
-## Unreleased
+## 1.2.0 (2026-12-09)
+
+Notes as small sites (PHP pages, DOM JavaScript, Node servers, PDO with a SQLite fallback), Predict, Trace, and more file types.
 
 - **Predict.** Each runnable code block has a **Predict** button: type the output you expect, run it, and see a line diff of your guess against what it printed. The command **Predict all in this note** walks every runnable block in order, hides each block's earlier output in the note until you answer, and ends with a score. Nothing is written to the note, and a note's last score is remembered.
 - Predict runs are private: the note's own output panels are untouched, **Stop all running code** stops them, and closing the dialog stops them too. A program that asks for input gets an empty input, so it never waits. A block that can't start (a missing tool, say) doesn't count as a wrong answer.
@@ -20,6 +22,9 @@ tags have no `v` prefix, as Obsidian requires.
 - Polish from the check in Obsidian: Predict gives each PHP page its own fresh session, so a visit counter starts at 1 and Run's session is left as it was; a live JavaScript page's header reads "page is live" instead of counting seconds; the labels in Predict's mismatch rows are readable; **Run all** and **Predict all** are in the command palette in Reading view too; and a PHP page keeps showing until the next one has loaded after Send or a link, instead of going blank.
 - PDO without MySQL: when no MySQL server answers, a `mysql:` PDO connection is served by a SQLite database seeded from the note's `sql` and `file="*.sql"` blocks, rebuilt on each run, with a one-line notice. Prepared statements, `bindValue`, `fetch`, `query`, `rowCount` after a SELECT, `ERRMODE_EXCEPTION` and `PDOException` behave as with MySQL for the common cases; `SET NAMES` and `NOW()` work. The seed translates what SQLite rejects (`AUTO_INCREMENT`, `ENGINE=…`, `UNSIGNED`, comments, collations, `ENUM`, inline indexes) and reports a line it still refuses. A real MySQL server that answers is used instead. Settings → Check shows whether PHP has `pdo_sqlite`.
 - Node servers: a JavaScript block that calls `.listen(port)` keeps running from the note's web root (`__dirname` is the web root) and its page shows in the output, with the request panel. It binds to 127.0.0.1, and a taken port is swapped for a free one, with a line saying so. Missing packages are named in one prompt and, on yes, installed with npm into Brief Coder's cache folder and reused. Stop, Stop all running code, unload and quit end the server and its children.
+- PHP pages and Node server pages show their stylesheets: each stylesheet a page links on its server is put inside the page (Obsidian's style rule refuses stylesheets from 127.0.0.1 in the frame), `@import`s included, and images in the CSS still load from the server. Source and Predict use the page as sent.
+- PHP settings that name a path are quoted, so a Windows temp folder with a short name (`RUNNER~1`) no longer breaks PHP sessions and the PDO stand-in, and temp folders use their long path, so a web root is cut from PHP's messages there too.
+- Ask before running lists the note's other files for every block that runs from the web root, PDO and server blocks included.
 
 - More file types open by default: text (`txt`, `log`, `rst`, `adoc`, `text`), data (`csv`, `tsv`, `json5`, `ndjson`), config
   (`conf`, `cfg`, `env`, `properties`, `gradle`, `tf`, `hcl`, `sass`), `tex`, `diff`, `patch`, `sol`, `vb`, `erl`, `pas`, `asm`, and

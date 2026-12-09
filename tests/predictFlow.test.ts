@@ -93,6 +93,12 @@ describe("predictRunOf: what a finished session gives Predict", () => {
 		assert.deepEqual(predictRunOf(session("done", { code: 0 }, "", "<p>x</p>")), { text: "", html: "<p>x</p>" });
 	});
 
+	it("a server page gives the page as the server sent it, not the copy with its stylesheets put inside (#47)", () => {
+		const s = session("done", { code: 0 }, "", '<style>h1{}</style><h1>x</h1>');
+		s.source = '<link rel="stylesheet" href="a.css"><h1>x</h1>';
+		assert.deepEqual(predictRunOf(s), { text: "", html: '<link rel="stylesheet" href="a.css"><h1>x</h1>' });
+	});
+
 	it("JavaScript that runs in the note's page gives what it printed, not the page it ran in", () => {
 		// The page is the HTML block's, before the script changed it; the learner predicts the console.
 		const s = new RunSession("t", 10_000);

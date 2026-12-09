@@ -7,7 +7,13 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # A public repo gets the full hosted matrix on every PR. The C, Python and PHP tests skip where the
+    # tool isn't installed, so each runner covers what its image has (clang and llvm-cov on macOS).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,5 +27,6 @@ jobs:
       # groups A and B took main.js to about 167 KB, leaving room for Node servers (#36) and Trace (#38).
       # Raised to 240 KiB when PDO/Node servers (#35, #36) and Trace (#38) took it to about 211 KB.
       - name: Size budget (main.js under 240 KiB)
+        shell: bash
         run: node -e "const s=require('fs').statSync('main.js').size; console.log('main.js', s, 'bytes'); if (s > 245760) process.exit(1)"
       - run: npm run test:unit

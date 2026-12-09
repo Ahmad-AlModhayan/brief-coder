@@ -198,6 +198,63 @@ export async function inlineAssets(html: string, baseDir: string, read: (path: s
 	return { html: out, used: Array.from(used) };
 }
 
+const CSS_IMPORT = /@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^)"'\s]+))\s*\)|"([^"]+)"|'([^']+)')([^;]*);/gi;
+
+/**
+ * A PHP or Node page with its stylesheets inside it. A page frame takes Obsidian's style rule, which
+ * refuses stylesheets from 127.0.0.1 but allows inline styles, so each stylesheet the page links on its
+ * own server is fetched through `get` (a server path such as `/css/site.css` → its text, or null) and put
+ * in a <style>, `@import`s included. A relative `url()` in it points at the server from the stylesheet's
+ * folder, where images and fonts still load. Scripts, images and links to other sites stay as they are.
+ */
+export async function inlineServerStyles(html: string, pageUrl: string, get: (path: string) => Promise<string | null>): Promise<string> {
+	const cache = new Map<string, Promise<string | null>>();
+	const fetchCss = (path: string): Promise<string | null> => {
+		let p = cache.get(path);
+		if (!p) cache.set(path, (p = get(`/${path}`).catch(() => null)));
+		return p;
+	};
+	const sheet = async (path: string, depth: number): Promise<string | null> => {
+		const text = await fetchCss(path);
+		if (text === null) return null;
+		const dir = dirOf(path);
+		let out = "";
+		let at = 0;
+		for (const m of text.matchAll(CSS_IMPORT)) {
+			const href = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5];
+			const target = resolveRelative(dir, href);
+			const inner = target && depth < 4 ? await sheet(target, depth + 1) : null;
+			if (inner === null) continue;
+			const media = m[6].trim();
+			out += text.slice(at, m.index) + (media ? `@media ${media}{${inner}}` : inner);
+			at = m.index + m[0].length;
+		}
+		out += text.slice(at);
+		// An inner stylesheet's url()s are already absolute ("/…"), so they are left alone here.
+		return out.replace(CSS_URL, (m: string, a?: string, b?: string, c?: string) => {
+			const u = a ?? b ?? c ?? "";
+			if (/^[a-z][a-z0-9+.-]*:/i.test(u) || u.startsWith("/") || u.startsWith("#")) return m;
+			const target = resolveRelative(dir, u);
+			return target ? `url("/${target}")` : m;
+		});
+	};
+	const pageDir = dirOf(pageUrl.split(/[?#]/)[0].replace(/^\/+/, ""));
+	let out = "";
+	let at = 0;
+	for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
+		const tag = m[0];
+		const href = attr(tag, "href");
+		if (!href || !/stylesheet/i.test(attr(tag, "rel") ?? "")) continue;
+		const path = resolveRelative(pageDir, href);
+		const css = path ? await sheet(path, 0) : null;
+		if (css === null) continue;
+		const media = attr(tag, "media");
+		out += html.slice(at, m.index) + `<style${media ? ` media="${media.replace(/"/g, "&quot;")}"` : ""}>${safeInline(css, "style")}</style>`;
+		at = m.index + tag.length;
+	}
+	return out + html.slice(at);
+}
+
 /** The HTML a JavaScript block runs against: the page, with the block's code run as a script at the end of the body. */
 export function pageWithScript(page: string, code: string): string {
 	const script = `<script>\n${safeInline(code, "script")}\n</script>`;

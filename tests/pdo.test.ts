@@ -11,6 +11,7 @@ import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import { languageById } from "../src/languages";
 import { PDO_SHIM_CODE, mysqlToSqlite, pdoSeed, rewritePdo, seedSql, splitSql, takeSqliteMarker, usesPdo } from "../src/run/pdo";
+import { iniArg } from "../src/run/php";
 import { detect } from "../src/run/process";
 import { BlockContext, startRun } from "../src/run/runner";
 import { RunSession } from "../src/run/session";
@@ -73,6 +74,9 @@ after(async () => {
 });
 
 const hasPhp = async () => (await detect(languageById("php")!, DEFAULT_SETTINGS)) !== null;
+/** The SQLite stand-in needs PHP's pdo_sqlite (off in some PHP builds, such as a CI runner's); without it the plugin says so instead. */
+const hasPdoSqlite = async () =>
+	(await hasPhp()) && /yes/.test(await new Promise<string>((r) => cp.execFile("php", ["-r", "echo extension_loaded('pdo_sqlite') ? 'yes' : 'no';"], (_e, out) => r(out ?? ""))));
 
 const stream = (s: RunSession, kind: string) => s.buffer.chunks.filter((c) => c.kind === kind).map((c) => c.text).join("");
 
@@ -115,7 +119,7 @@ const SCHEMA = [
 
 describe("PDO falls back to SQLite", () => {
 	it("connects, and a query loop reads the seeded rows; the output says SQLite was used", { timeout: 60_000 }, async (t) => {
-		if (!(await hasPhp())) return t.skip("PHP isn't installed here");
+		if (!(await hasPdoSqlite())) return t.skip("PHP or its pdo_sqlite isn't installed here");
 		const note = `${SCHEMA}\n\`\`\`php file="list.php"\n<?php require 'db.php';\nforeach ($pdo->query("SELECT id, name FROM products ORDER BY id") as $row) echo $row['id'] . ':' . $row['name'] . "\\n";\n\`\`\``;
 		const { session, out, info, err } = await runNote(note, 2, "pdo-list.md");
 		assert.equal(session.status, "done", out);
@@ -126,7 +130,7 @@ describe("PDO falls back to SQLite", () => {
 	});
 
 	it("a prepared SELECT with LIKE, by ? and by :name, with bindValue; rowCount counts as MySQL does", { timeout: 60_000 }, async (t) => {
-		if (!(await hasPhp())) return t.skip("PHP isn't installed here");
+		if (!(await hasPdoSqlite())) return t.skip("PHP or its pdo_sqlite isn't installed here");
 		const page = [
 			'```php file="find.php"',
 			"<?php require 'db.php';",
@@ -153,7 +157,7 @@ describe("PDO falls back to SQLite", () => {
 	});
 
 	it("an error is a PDOException that the page can catch (ERRMODE_EXCEPTION)", { timeout: 60_000 }, async (t) => {
-		if (!(await hasPhp())) return t.skip("PHP isn't installed here");
+		if (!(await hasPdoSqlite())) return t.skip("PHP or its pdo_sqlite isn't installed here");
 		const page = [
 			'```php file="err.php"',
 			"<?php require 'db.php';",
@@ -168,7 +172,7 @@ describe("PDO falls back to SQLite", () => {
 	});
 
 	it("a command-line PHP block (it reads STDIN) falls back too; a bad seed line is reported and the rest still runs", { timeout: 60_000 }, async (t) => {
-		if (!(await hasPhp())) return t.skip("PHP isn't installed here");
+		if (!(await hasPdoSqlite())) return t.skip("PHP or its pdo_sqlite isn't installed here");
 		const note = [
 			"```sql",
 			"CREATE TABLE t (id INT AUTO_INCREMENT PRIMARY KEY, v TEXT);",
@@ -220,7 +224,7 @@ describe("PDO falls back to SQLite", () => {
 			const script = `<?php var_export([\\BriefCoder\\mysql_reachable("mysql:host=127.0.0.1;port=${open};dbname=x"), \\BriefCoder\\mysql_reachable("mysql:host=127.0.0.1;port=${closed}"), \\BriefCoder\\mysql_reachable("sqlite::memory:x")]);`;
 			fs.writeFileSync(path.join(dir, "decide.php"), script);
 			const out = await new Promise<string>((resolve, reject) => {
-				cp.execFile("php", ["-d", `auto_prepend_file=${path.join(dir, "shim.php")}`, path.join(dir, "decide.php")], (e, stdout) => (e ? reject(e) : resolve(stdout)));
+				cp.execFile("php", ["-d", iniArg("auto_prepend_file", path.join(dir, "shim.php")), path.join(dir, "decide.php")], (e, stdout) => (e ? reject(e) : resolve(stdout)));
 			}).finally(() => listener.close());
 			const hasMysql = /true/.test(await new Promise<string>((r) => cp.execFile("php", ["-r", "var_export(extension_loaded('pdo_mysql'));"], (_e, s) => r(s))));
 			// Without pdo_mysql there is no MySQL to use, whatever answers.
