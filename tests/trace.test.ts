@@ -259,15 +259,16 @@ describe("Trace runs", () => {
 		assert.equal(s.status, "done", s.buffer.toString());
 		assert.match(s.buffer.toString(), /^3\n/);
 		const counts = s.trace?.columns[0].counts ?? {};
-		assert.equal(counts[1], 1);
-		assert.equal(counts[2], 4);
-		assert.equal(counts[3], 9);
-		assert.equal(counts[4], 6);
-		assert.equal(counts[7], 1);
+		const seen = JSON.stringify(counts);
+		assert.equal(counts[1], 1, seen);
+		assert.equal(counts[2], 4, seen);
+		assert.equal(counts[3], 9, seen);
+		assert.equal(counts[4], 6, seen);
+		assert.equal(counts[7], 1, seen);
 
 		const frag = await trace("c", "int sum_to(int k) {\n  int s = 0;\n  for (int i = 1; i <= k; i++)\n    s += i;\n  return s;\n}", [1, 10], "sum_to(n)");
 		assert.equal(frag.status, "done", frag.buffer.toString());
 		assert.match(frag.buffer.toString(), /\n1\n[\s\S]*\n55\n/);
-		assert.deepEqual(frag.trace?.columns.map((c) => c.counts[4]), [1, 10]);
+		assert.deepEqual(frag.trace?.columns.map((c) => c.counts[4]), [1, 10], JSON.stringify(frag.trace?.columns));
 	});
 });
