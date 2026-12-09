@@ -1,3 +1,4 @@
+import type { StoredScore } from "./predict/walk";
 import { DEFAULT_CODE_EXTENSIONS, FIRST_CODE_EXTENSIONS } from "./languages";
 
 export interface CoderSettings {
@@ -37,6 +38,8 @@ export interface CoderSettings {
 	bridgeProposals: boolean;
 	/** Notebooks whose saved HTML and scripts may show: vault path → hash of the contents the user trusted. */
 	trustedNotebooks: Record<string, string>;
+	/** The last "Predict all" score per note (vault path). */
+	predictScores: Record<string, StoredScore>;
 }
 
 export const DEFAULT_SETTINGS: CoderSettings = {
@@ -61,6 +64,7 @@ export const DEFAULT_SETTINGS: CoderSettings = {
 	bridgeExclude: "",
 	bridgeProposals: true,
 	trustedNotebooks: {},
+	predictScores: {},
 };
 
 export function parseExtensionList(value: string): string[] {

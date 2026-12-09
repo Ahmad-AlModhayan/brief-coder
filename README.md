@@ -125,6 +125,7 @@ HTML blocks and `.html` files render in a sandboxed frame that grows to fit the 
 
 - Run code block at cursor
 - Run all code blocks in this note
+- Predict all in this note (guess each output, see a line diff and a score; nothing is written to the note)
 - Copy code block at cursor
 - Clear all outputs in this note
 - Stop all running code

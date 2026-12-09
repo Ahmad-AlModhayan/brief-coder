@@ -13,6 +13,8 @@ export interface RunBarOptions {
 	onRun: () => void;
 	onStop: () => void;
 	onClear: () => void;
+	/** Opens Predict for this block (runnable blocks only). */
+	onPredict?: () => void;
 	/** Called once when the pointer first reaches Run, to prepare the runner early. */
 	onWarm?: () => void;
 }
@@ -65,6 +67,17 @@ export function mountRunBar(host: HTMLElement, o: RunBarOptions): () => void {
 			else o.onRun();
 		});
 		if (o.onWarm) runBtn.addEventListener("pointerenter", o.onWarm, { once: true });
+	}
+
+	if (o.runnable && o.onPredict) {
+		const predictBtn = actions.createEl("button", { cls: "coder-btn coder-predict-btn", attr: { type: "button", "aria-label": t("Predict the output") } });
+		setIcon(predictBtn.createSpan({ cls: "coder-btn-icon" }), "target");
+		predictBtn.createSpan({ cls: "coder-btn-label", text: t("Predict") });
+		predictBtn.addEventListener("click", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			o.onPredict?.();
+		});
 	}
 
 	const output = new OutputView(host, o.session, { onClear: o.onClear });
