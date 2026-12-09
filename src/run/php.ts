@@ -85,8 +85,8 @@ export function cookieHeader(jar: ReadonlyMap<string, string>, typed: string): s
 	return Array.from(all, ([k, v]) => `${k}=${v}`).join("; ");
 }
 
-/** A PHP notice, warning or error in the page text (display_errors with html_errors off). */
-const PHP_ERROR = /\n?(?:(?:PHP )?(?:Fatal error|Parse error): [\s\S]*?on line \d+|(?:PHP )?(?:Warning|Notice|Deprecated|Strict Standards): [^\n]*? on line \d+)\n?/g;
+/** A PHP notice, warning or error in the page text (display_errors with html_errors off), with the "Call Stack:" block Xdebug adds after it. */
+const PHP_ERROR = /\n?(?:(?:PHP )?(?:Fatal error|Parse error): [\s\S]*?on line \d+|(?:PHP )?(?:Warning|Notice|Deprecated|Strict Standards): [^\n]*? on line \d+)(?:\n+Call Stack:\n(?:[ \t]+\d[^\n]*(?:\n|$))*)?\n?/g;
 
 /** The server's own log lines (start-up, accepted/closed connections, each request), which aren't the program's output. */
 const ACCESS_LOG = /^\[[^\]]*\] (?:PHP [\d.]+\S* Development Server .*|\S+:\d+ (?:Accepted|Closing|Closed .*|\[\d+\]: .*))$/;
@@ -135,9 +135,9 @@ const PING_PATH = "/__brief_coder_ping__";
 
 /**
  * The router `php -S` runs before every request. With the secret (the plugin's own requests) the
- * request goes on as usual (`return false`). Without it, only static files of the web root are served
- * (stylesheets, scripts and images a page links), and anything PHP would run gets 403: another program,
- * or a web page in a browser, can't run the note's code. A browser can't add the header to a cross-site
+ * request goes on as usual (`return false`). Without it, only the static asset types a page needs are
+ * served (stylesheets, scripts, images, fonts); everything else gets 403, so another program, or a web
+ * page in a browser, can neither run the note's code nor read its other files (`config.php.bak`, `seed.sql`). A browser can't add the header to a cross-site
  * request without a preflight, which this server never answers.
  */
 export const ROUTER = `<?php
@@ -153,7 +153,7 @@ if ($secret !== '' && hash_equals($secret, (string) ($_SERVER['HTTP_X_BRIEF_CODE
 }
 $root = realpath($_SERVER['DOCUMENT_ROOT']);
 $file = realpath($_SERVER['DOCUMENT_ROOT'] . $path);
-if ($root !== false && $file !== false && strpos($file, $root . DIRECTORY_SEPARATOR) === 0 && is_file($file) && !preg_match('/\\.(php\\d*|phtml|phar)$/i', $file)) return false;
+if ($root !== false && $file !== false && strpos($file, $root . DIRECTORY_SEPARATOR) === 0 && is_file($file) && preg_match('/\\.(css|m?js|map|png|jpe?g|gif|webp|avif|bmp|svg|ico|woff2?|ttf|otf)$/i', $file)) return false;
 http_response_code(403);
 header('Content-Type: text/plain');
 echo 'Forbidden';
@@ -237,6 +237,7 @@ export class PhpServer {
 			const args = [
 				...o.pre,
 				"-d", "display_errors=1", "-d", "html_errors=0", "-d", "log_errors=0", "-d", "error_reporting=-1",
+				"-d", "xdebug.mode=off", // Xdebug would append a call stack (with temp paths) to every warning; php ignores the setting without the extension
 				"-d", `session.save_path=${o.sessionDir}`,
 				"-S", `127.0.0.1:${port}`, "-t", o.root, o.router,
 			];

@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { htmlBridgeScript, previewDocument } from "../src/run/inapp";
+import { FRAME_MESSAGE, frameHeight, htmlBridgeScript, previewDocument } from "../src/run/inapp";
 import { pageWithScript } from "../src/run/site";
 
 const BROWSERS = [
@@ -64,6 +64,24 @@ describe("bridge script", () => {
 		const js = htmlBridgeScript("t", { replay: true, navigate: true });
 		for (const k of ["output", "height", "need-input", "navigate", "loaded"]) assert.ok(js.includes(`"${k}"`), k);
 		assert.doesNotMatch(js, /\bk:"/, "no one-letter kinds");
+	});
+});
+
+describe("height messages", () => {
+	it("frameHeight reads what the bridge sends, and nothing else", () => {
+		assert.equal(frameHeight({ __coder: "t", kind: FRAME_MESSAGE.height, height: 120.4 }, "t"), 120.4);
+		assert.equal(frameHeight({ __coder: "t", kind: "h", h: 120 }, "t"), null, "the old shape");
+		assert.equal(frameHeight({ __coder: "x", kind: FRAME_MESSAGE.height, height: 1 }, "t"), null, "another token");
+		assert.equal(frameHeight({ __coder: "t", kind: FRAME_MESSAGE.output, height: 1 }, "t"), null);
+		assert.equal(frameHeight(null, "t"), null);
+	});
+	it("a height message of the real bridge is understood (the notebook view's reader)", { timeout: 90_000 }, (t) => {
+		if (!browser) return t.skip("no Edge or Chrome here");
+		const out = dom(previewDocument(RECORD + PAGE, "tok"));
+		const line = logOf(out).split("\n").map((l) => l.replace(/&quot;/g, '"')).find((l) => l.includes('"height"'));
+		assert.ok(line, "the page sent its height");
+		const h = frameHeight(JSON.parse(line), "tok");
+		assert.ok(h !== null && h > 0, String(h));
 	});
 });
 

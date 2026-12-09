@@ -73,6 +73,7 @@ const AR: Record<string, string> = {
 	"Scripts are off for this page: it's outside your trusted folders.": "النصوص البرمجية معطّلة في هذه الصفحة: فهي خارج مجلداتك الموثوقة.",
 	"Allow scripts": "السماح بالنصوص البرمجية",
 	"PHP isn't installed, or Obsidian can't find it.": "PHP غير مثبّت، أو لا يجده Obsidian.",
+	"Shown without the note's PHP server: {reason}": "تُعرض الصفحة دون خادم PHP الخاص بالملاحظة: {reason}",
 	"PHP stopped as soon as it started.": "توقف PHP فور بدئه.",
 	"PHP didn't start in {n} s.": "لم يبدأ PHP خلال {n} ث.",
 	"Another program answered on port {port}.": "أجاب برنامج آخر على المنفذ {port}.",

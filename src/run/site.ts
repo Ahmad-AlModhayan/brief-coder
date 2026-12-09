@@ -76,10 +76,10 @@ export function runsInPage(info: FenceInfo, code: string): boolean {
 	return info.mode ? info.mode === "page" : usesDom(code);
 }
 
-/** PHP that waits for typed input is a command-line program, not a page. */
+/** PHP that waits for typed input or reads its command-line arguments is a command-line program, not a page. */
 export function isPhpPage(code: string): boolean {
 	// `$` isn't a word character, so the argument names get no `\b` in front.
-	return !/\b(?:STDIN|readline)\b|\$(?:argv|argc)\b|php:\/\/stdin/i.test(code);
+	return !/\b(?:STDIN|readline)\b|\$(?:argv|argc)\b|\$(?:_SERVER|GLOBALS)\s*\[\s*['"]arg[cv]['"]|\bgetopt\s*\(|php:\/\/stdin/i.test(code);
 }
 
 /**
@@ -119,6 +119,12 @@ const MIME: Record<string, string> = {
 
 export function mimeFor(path: string): string {
 	return MIME[path.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
+}
+
+/** Reads the note's text files by path for `inlineAssets`: the case of the path doesn't matter (one rule for every caller). */
+export function fileReader(files: readonly { path: string; code: string }[]): (path: string) => Promise<Asset | null> {
+	const byPath = new Map<string, Asset>(files.map((f) => [f.path.toLowerCase(), { text: f.code }]));
+	return async (p) => byPath.get(p.toLowerCase()) ?? null;
 }
 
 /** The folder of a path inside a root ("shop/cart.php" gives "shop", "a.php" gives ""). */
@@ -168,7 +174,8 @@ export async function inlineAssets(html: string, baseDir: string, read: (path: s
 		if (kind === "link") {
 			const href = attr(tag, "href");
 			const hit = href && /stylesheet/i.test(attr(tag, "rel") ?? "") ? await get(baseDir, href) : null;
-			if (hit && "text" in hit.asset) next = `<style>${safeInline(await css(hit.asset.text, dirOf(hit.path)), "style")}</style>`;
+			const media = attr(tag, "media");
+			if (hit && "text" in hit.asset) next = `<style${media ? ` media="${media.replace(/"/g, "&quot;")}"` : ""}>${safeInline(await css(hit.asset.text, dirOf(hit.path)), "style")}</style>`;
 		} else if (kind === "scri") {
 			const src = attr(tag, "src");
 			const hit = src ? await get(baseDir, src) : null;

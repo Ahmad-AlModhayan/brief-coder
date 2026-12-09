@@ -6,7 +6,7 @@ import { PredictRun } from "./predict/compare";
 import { predictRunOf } from "./predict/flow";
 import { ScoreStore, dropScore, moveScore, readScoreStore, scoreOf } from "./predict/walk";
 import { BlockContext, canRun, startRun } from "./run/runner";
-import { Asset, dirOf, inlineAssets, locateBlock, pickPage, runsInPage, siteBlocks, siteFiles, usesWebRoot } from "./run/site";
+import { dirOf, fileReader, inlineAssets, locateBlock, pickPage, runsInPage, siteBlocks, siteFiles, usesWebRoot } from "./run/site";
 import { runPageHidden } from "./ui/pageFrame";
 import { SiteRegistry } from "./run/webroot";
 import { RunSession, SessionStore } from "./run/session";
@@ -339,9 +339,8 @@ export default class CoderPlugin extends Plugin {
 		let pageHtml = "";
 		if (needsPage) {
 			const page = pickPage(blocks, locateBlock(blocks, target), info.page);
-			const byPath = new Map<string, Asset>(files.map((f) => [f.path, { text: f.code }]));
 			const dir = (page?.info.file && safeWebPath(page.info.file)) || "";
-			pageHtml = page ? (await inlineAssets(page.code, dirOf(dir), async (p) => byPath.get(p) ?? null)).html : "";
+			pageHtml = page ? (await inlineAssets(page.code, dirOf(dir), fileReader(files))).html : "";
 		}
 		if (refused.length) new Notice(t('Not files of the web root (no "..", no absolute paths): {files}', { files: refused.join(", ") }));
 		return { noteKey: target.path, registry: this.sites, files: prepared, file: info.file ? safeWebPath(info.file) ?? undefined : undefined, info, pageHtml };

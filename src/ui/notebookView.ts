@@ -9,7 +9,7 @@ import { MarkdownSlot, markdownTooLarge, neutraliseMarkdown } from "../notebook/
 import { imageSource, isHeldBack, planOutput } from "../notebook/outputs";
 import { MimeBundle, Notebook, NotebookCell, ParseResult, parseNotebook } from "../notebook/parse";
 import { isNotebookTrusted, revokeNotebook, trustNotebook } from "../notebook/trust";
-import { previewDocument } from "../run/inapp";
+import { frameHeight, previewDocument } from "../run/inapp";
 import { editorTheme, languageFor, themeHighlighting } from "./highlight";
 
 export const VIEW_TYPE_NOTEBOOK = "coder-notebook-view";
@@ -371,10 +371,10 @@ export class NotebookView extends FileView {
 		frame.srcdoc = previewDocument(html, token);
 		const win = wrap.ownerDocument.defaultView ?? window;
 		const onMessage = (e: MessageEvent) => {
-			const d = e.data as { __coder?: string; k?: string; h?: number } | null;
-			if (!d || d.__coder !== token || e.source !== frame.contentWindow || d.k !== "h" || typeof d.h !== "number") return;
+			const h = e.source === frame.contentWindow ? frameHeight(e.data, token) : null;
+			if (h === null) return;
 			const border = wrap.offsetHeight - wrap.clientHeight;
-			wrap.setCssProps({ "--coder-preview-height": `${Math.min(600, Math.max(60, Math.round(d.h))) + border}px` });
+			wrap.setCssProps({ "--coder-preview-height": `${Math.min(600, Math.max(60, Math.round(h))) + border}px` });
 		};
 		win.addEventListener("message", onMessage);
 		drawn.register(() => win.removeEventListener("message", onMessage));

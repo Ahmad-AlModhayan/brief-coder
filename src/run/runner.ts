@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import type { CoderSettings } from "../settings";
 import { FenceInfo, hashString } from "../util/fence";
 import { startWorkerJs } from "./inapp";
-import { Asset, dirOf, inlineAssets, isPhpPage, pageWithScript, runsInPage } from "./site";
+import { dirOf, fileReader, inlineAssets, isPhpPage, pageWithScript, runsInPage } from "./site";
 import type { SiteFile } from "./site";
 import type { RunExit, RunHandle, RunSession } from "./session";
 import type { SiteRegistry } from "./webroot";
@@ -95,12 +95,22 @@ export async function startRun(o: StartRunOptions): Promise<void> {
 		} else if (lang.inApp === "html" && b) {
 			// An HTML block in a note with PHP files: its links and forms go to the note's server (save.php).
 			const html = await htmlWithFiles(source, b);
-			const { startPhpPage } = await import("./phpPage");
-			const site = await b.registry.open(b.noteKey, b.files.map((f) => (f.path === b.file ? { ...f, code: source } : f)));
-			release = () => b.registry.release(site);
-			if (stoppedEarly()) return;
-			session.command = "php -S 127.0.0.1 (this note only)";
-			handle = await startPhpPage({ session, registry: b.registry, site, lang: languageById("php") ?? lang, settings, path: b.file ?? "", html });
+			try {
+				const { startPhpPage } = await import("./phpPage");
+				const site = await b.registry.open(b.noteKey, b.files.map((f) => (f.path === b.file ? { ...f, code: source } : f)));
+				release = () => b.registry.release(site);
+				if (stoppedEarly()) return;
+				session.command = "php -S 127.0.0.1 (this note only)";
+				handle = await startPhpPage({ session, registry: b.registry, site, lang: languageById("php") ?? lang, settings, path: b.file ?? "", html });
+			} catch (e) {
+				if (stoppedEarly()) return;
+				// No PHP here: the page is shown as an HTML block is without PHP files (its links and forms aren't sent anywhere).
+				const why = (e instanceof Error ? e.message : String(e)).split("\n")[0];
+				session.write("info", `${t("Shown without the note's PHP server: {reason}", { reason: why })}\n`);
+				session.html = html;
+				session.finish({ code: 0 });
+				return;
+			}
 		} else if (phpPage && b) {
 			const { startPhpPage } = await import("./phpPage");
 			// An unmarked block keeps one name across edits (from its place in the note); the next build of the root removes it.
@@ -192,8 +202,7 @@ function startPageJs(session: RunSession, html: string): RunHandle {
 /** An HTML block with the note's files in it: relative stylesheets, scripts and images of the web root are put inside the page. */
 async function htmlWithFiles(html: string, b: BlockContext): Promise<string> {
 	if (!b.files.length) return html;
-	const byPath = new Map<string, Asset>(b.files.map((f) => [f.path.toLowerCase(), { text: f.code }]));
-	return (await inlineAssets(html, dirOf(b.file ?? ""), async (p) => byPath.get(p.toLowerCase()) ?? null)).html;
+	return (await inlineAssets(html, dirOf(b.file ?? ""), fileReader(b.files))).html;
 }
 
 async function useWorker(o: StartRunOptions): Promise<boolean> {

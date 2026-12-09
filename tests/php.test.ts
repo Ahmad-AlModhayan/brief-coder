@@ -81,6 +81,17 @@ describe("request helpers", () => {
 	});
 });
 
+describe("Xdebug output", () => {
+	it("a Call Stack block after a warning goes with it, paths cut", () => {
+		const body = "<p>top</p>\nWarning: Undefined variable $u in /tmp/s/www/w.php on line 1\n\nCall Stack:\n    0.0001     424024   1. {main}() /tmp/s/www/w.php:0\n\n<p>end</p>";
+		const { text, errors } = takeErrors(body, ["/tmp/s/www/"]);
+		assert.equal(text, "<p>top</p><p>end</p>");
+		assert.equal(errors.length, 1);
+		assert.match(errors[0], /^Warning: Undefined variable \$u in w\.php on line 1/);
+		assert.doesNotMatch(errors[0], /\/tmp\//);
+	});
+});
+
 describe("PHP pages", () => {
 	it("runs a marked block from the web root, so include_once finds the other file", { timeout: 60_000 }, async (t) => {
 		if (!(await available("php"))) return t.skip("PHP isn't installed here");
@@ -276,6 +287,26 @@ describe("HTML blocks and Predict in a note with PHP files", () => {
 	});
 });
 
+describe("an HTML block when PHP isn't available", () => {
+	it("is shown as before (assets inlined, no server) with a one-line notice", { timeout: 60_000 }, async () => {
+		const note = ['```css file="s.css"', "p { color: green }", '```', '```php file="save.php"', "<?php echo 1;", '```', '```html', '<link rel="stylesheet" href="s.css"><p>hi</p>', '```'].join("\n");
+		const blocks = siteBlocks(note);
+		const b = blocks[2];
+		const session = new RunSession("nophp.md|2", 200_000);
+		const ctx: BlockContext = { noteKey: "nophp.md", registry, files: siteFiles(blocks).files, info: parseFenceInfo("html"), pageHtml: "" };
+		const settings = { ...DEFAULT_SETTINGS, commands: { ...DEFAULT_SETTINGS.commands, php: "definitely-not-php-xyz" } };
+		await startRun({ session, lang: languageById("html")!, code: b.code, settings, desktop: true, isBlock: true, block: ctx });
+		assert.equal(session.status, "done");
+		assert.match(session.html ?? "", /<style>p \{ color: green \}<\/style><p>hi<\/p>/);
+		assert.ok(!session.page, "no server: links and forms aren't relayed");
+		const notice = session.buffer.toString();
+		assert.match(notice, /PHP/);
+		assert.equal(notice.trim().split("\n").length, 1);
+		assert.equal(session.buffer.chunks.some((c) => c.kind === "err"), false, "a notice, not an error");
+		await registry.stop("nophp.md");
+	});
+});
+
 /** A plain request to the port, the way another program or a browser page would make it (no secret). */
 const rawGet = (port: number, path: string) =>
 	new Promise<{ status: number; body: string }>((resolve, reject) => {
@@ -333,6 +364,25 @@ describe("PHP server safety", () => {
 		assert.equal(css.status, 200);
 		assert.match(css.body, /color: red/);
 		await registry.stop("secret.md");
+	});
+
+	it("without the secret only the static files a page needs are served, everything else is refused", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		const note = [
+			'```php file="p.php"', '<?php echo "ran";', '```',
+			'```text file="config.php.bak"', "secret=1", '```',
+			'```sql file="seed.sql"', "insert into t values (1);", '```',
+			'```text file="lib.inc"', "<?php $k = 1;", '```',
+			'```json file="data.json"', '{"a":1}', '```',
+			'```css file="css/a.css"', "a { color: red }", '```',
+			'```text file="img/x.png"', "png", '```',
+			'```js file="js/a.js"', "var a = 1;", '```',
+		].join("\n");
+		const { session } = await runNote(note, 0, "allow.md");
+		const port = session.page!.port;
+		for (const p of ["/config.php.bak", "/seed.sql", "/lib.inc", "/data.json", "/p.php"]) assert.equal((await rawGet(port, p)).status, 403, p);
+		for (const p of ["/css/a.css", "/img/x.png", "/js/a.js"]) assert.equal((await rawGet(port, p)).status, 200, p);
+		await registry.stop("allow.md");
 	});
 
 	it("paths with spaces, non-ASCII letters, %3F and a bad %zz", { timeout: 60_000 }, async (t) => {

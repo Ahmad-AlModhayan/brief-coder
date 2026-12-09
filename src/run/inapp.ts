@@ -210,6 +210,12 @@ export const FRAME_MESSAGE = {
 
 const M = FRAME_MESSAGE;
 
+/** The page height in a message from the frame's script (the caller checks the message's `source`), or null when it isn't a height message for this token. */
+export function frameHeight(data: unknown, token: string): number | null {
+	const d = data as { __coder?: string; kind?: string; height?: unknown } | null;
+	return d && d.__coder === token && d.kind === M.height && typeof d.height === "number" ? d.height : null;
+}
+
 /**
  * Script injected into HTML previews: forwards console output and errors to the output panel,
  * reports the page height so the preview fits its content (see `previewDocument`), and, with

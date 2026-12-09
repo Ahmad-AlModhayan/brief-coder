@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { Asset, inlineAssets, isPhpPage, locateBlock, mimeFor, pageWithScript, pickPage, resolveRelative, runsInPage, siteBlocks, siteFiles, usesDom, usesWebRoot } from "../src/run/site";
+import { Asset, fileReader, inlineAssets, isPhpPage, locateBlock, mimeFor, pageWithScript, pickPage, resolveRelative, runsInPage, siteBlocks, siteFiles, usesDom, usesWebRoot } from "../src/run/site";
 import { findFencedBlocks, parseFenceInfo, safeWebPath } from "../src/util/fence";
 
 describe("file= in fences", () => {
@@ -144,6 +144,12 @@ describe("DOM detection", () => {
 		assert.equal(isPhpPage("echo count($argv);"), false);
 		assert.equal(isPhpPage("$x = $argc;"), false);
 		assert.equal(isPhpPage("$argvalue = 1; echo $argvalue;"), true);
+		assert.equal(isPhpPage("echo $_SERVER['argv'][1];"), false);
+		assert.equal(isPhpPage('echo $_SERVER["argv"][1];'), false);
+		assert.equal(isPhpPage("echo $GLOBALS['argv'][1];"), false);
+		assert.equal(isPhpPage("$o = getopt('a:b');"), false);
+		assert.equal(isPhpPage("$o = getopt ('a:b');"), false);
+		assert.equal(isPhpPage("echo $_SERVER['REQUEST_URI']; mygetopt_x();"), true);
 	});
 });
 
@@ -203,6 +209,20 @@ describe("relative files", () => {
 		const asked: string[] = [];
 		await inlineAssets('<link rel="stylesheet" href="../../secret.css"><script src="file:///etc/passwd"></script>', "a", async (p) => (asked.push(p), null));
 		assert.deepEqual(asked, []);
+	});
+
+	it("keeps the media of a stylesheet link", async () => {
+		const css = new Map<string, Asset>([["p.css", { text: "p { color: red }" }]]);
+		const { html: out } = await inlineAssets(`<link rel="stylesheet" href="p.css" media="print"><link rel=stylesheet media="(min-width: 600px)" href=p.css>`, "", async (p) => css.get(p) ?? null);
+		assert.match(out, /<style media="print">p \{ color: red \}<\/style>/);
+		assert.match(out, /<style media="\(min-width: 600px\)">p \{ color: red \}<\/style>/);
+	});
+
+	it("finds a file by one rule everywhere: the case of the path doesn't matter", async () => {
+		const read = fileReader([{ path: "CSS/Store.css", code: "a{}" }]);
+		assert.deepEqual(await read("css/store.css"), { text: "a{}" });
+		assert.deepEqual(await read("CSS/Store.css"), { text: "a{}" });
+		assert.equal(await read("css/other.css"), null);
 	});
 
 	it("knows image types", () => {
