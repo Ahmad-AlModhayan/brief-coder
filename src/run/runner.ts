@@ -181,7 +181,8 @@ export async function startRun(o: StartRunOptions): Promise<void> {
 				cwd = path.dirname(filePath);
 				if (lang.id === "php") {
 					await preparePdo(site.base, b.sql ?? "", t("SQL seed"));
-					preArgs = ["-d", `auto_prepend_file=${path.join(site.base, PDO_SHIM)}`];
+					const { iniArg } = await import("./php");
+					preArgs = ["-d", iniArg("auto_prepend_file", path.join(site.base, PDO_SHIM))];
 					sink = noticeSink(session);
 				}
 				if (needs?.packages.length) {

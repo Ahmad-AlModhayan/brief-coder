@@ -18,6 +18,8 @@ interface FinishedRun {
 	status: string;
 	exit: { error?: string } | null;
 	html: string | null;
+	/** A server page as the server sent it, before its stylesheets were put inside (null for other pages). */
+	source?: string | null;
 	/** JavaScript that ran in the note's page: the page is where it ran, and what it printed is its output. */
 	scriptPage: boolean;
 	buffer: { toString(): string };
@@ -30,7 +32,7 @@ interface FinishedRun {
  */
 export function predictRunOf(s: FinishedRun): PredictRun | null {
 	if (s.exit?.error || (s.status !== "done" && s.status !== "failed")) return null;
-	return { text: s.buffer.toString(), html: s.scriptPage ? null : s.html };
+	return { text: s.buffer.toString(), html: s.scriptPage ? null : (s.source ?? s.html) };
 }
 
 /**

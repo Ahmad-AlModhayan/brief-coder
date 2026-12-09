@@ -253,6 +253,7 @@ export async function startNodeServer(o: NodeServerOptions): Promise<NodeServerH
 	};
 
 	let last: RequestSpec = emptyRequest("");
+	let shown = 0;
 	const show = async (spec: RequestSpec): Promise<void> => {
 		if (!server || exited) {
 			session.write("err", `${t("The server is stopped. Run the block again to start it.")}\n`);
@@ -263,7 +264,12 @@ export async function startNodeServer(o: NodeServerOptions): Promise<NodeServerH
 			const [where, query = ""] = r.url.split(/\?(.*)/s);
 			last = { method: r.method, path: pagePath(where), query, fields: spec.fields, cookies: "" };
 			control.request = last;
-			if (looksLikeHtml(r.body, r.contentType)) session.setPage(await styledPage(server, r.body, r.url, { maxBytes: session.buffer.maxChars }), r.body);
+			if (looksLikeHtml(r.body, r.contentType)) {
+				// Counted, so a page whose stylesheets come late can't replace a newer one.
+				const seq = ++shown;
+				const styled = await styledPage(server, r.body, r.url, { maxBytes: session.buffer.maxChars });
+				if (seq === shown) session.setPage(styled, r.body);
+			}
 			else {
 				session.setPage(null);
 				if (r.body.trim()) session.write("out", r.body.endsWith("\n") ? r.body : `${r.body}\n`);

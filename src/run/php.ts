@@ -175,15 +175,26 @@ export interface RequestOptions {
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 /**
+ * A `-d name=value` setting for PHP with the value quoted. PHP reads the value as ini syntax, where `~`,
+ * `!`, `|` and `&` are operators, so a Windows short path (C:\Users\RUNNER~1\…) broke unquoted.
+ */
+export function iniArg(name: string, value: string): string {
+	return `${name}="${value.replace(/"/g, "")}"`;
+}
+
+/**
  * A page from `server` with its stylesheets put inside it (see inlineServerStyles), each one fetched from
  * the same server with the page's cookies. Only an answer that is CSS is used, within a few seconds.
  */
 export function styledPage(server: Pick<PhpServer, "request">, html: string, url: string, opts: RequestOptions = {}): Promise<string> {
+	// A `.css` path answered with HTML (a catch-all route) isn't a stylesheet. Whatever goes wrong, the page shows unstyled.
 	return inlineServerStyles(html, url, async (path) => {
 		const r = await server.request(emptyRequest(pagePath(path)), { ...opts, timeoutMs: 5000 });
-		return r.status === 200 && (/\bcss\b/i.test(r.contentType) || /\.css$/i.test(path)) ? r.body : null;
-	});
+		const css = /\bcss\b/i.test(r.contentType) || (/\.css$/i.test(path) && !/html/i.test(r.contentType));
+		return r.status === 200 && css ? r.body : null;
+	}).catch(() => html);
 }
+
 const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
 
 function randomHex(bytes: number): string {
@@ -262,8 +273,8 @@ export class PhpServer {
 				...o.pre,
 				"-d", "display_errors=1", "-d", "html_errors=0", "-d", "log_errors=0", "-d", "error_reporting=-1",
 				"-d", "xdebug.mode=off", // Xdebug would append a call stack (with temp paths) to every warning; php ignores the setting without the extension
-				"-d", `session.save_path=${o.sessionDir}`,
-				...(o.prepend ? ["-d", `auto_prepend_file=${o.prepend}`] : []),
+				"-d", iniArg("session.save_path", o.sessionDir),
+				...(o.prepend ? ["-d", iniArg("auto_prepend_file", o.prepend)] : []),
 				"-S", `127.0.0.1:${port}`, "-t", o.root, o.router,
 			];
 			const env = { ...o.env, BRIEF_CODER_SECRET: secret, BRIEF_CODER_ID: id };

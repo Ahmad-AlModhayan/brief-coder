@@ -50,7 +50,10 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 		}
 	};
 
+	/** Counts pages, so one whose stylesheets come late can't replace a newer one. */
+	let shown = 0;
 	const show = async (r: PageResult): Promise<number> => {
+		const seq = ++shown;
 		const [where, query = ""] = r.url.split(/\?(.*)/s);
 		last = { method: r.method, path: pagePath(where), query, fields: last.fields, cookies: "" };
 		control.request = last;
@@ -60,7 +63,10 @@ export async function startPhpPage(o: PhpPageOptions): Promise<RunHandle> {
 		if (errors.length) session.write("err", `${errors.join("\n")}\n`);
 		const html = looksLikeHtml(text, r.contentType);
 		// Source shows the page as PHP sent it; the frame gets its stylesheets inline (Obsidian's style rule).
-		if (html) session.setPage(await styledPage(server, text, r.url, { maxBytes: session.buffer.maxChars, jar }), text);
+		if (html) {
+			const styled = await styledPage(server, text, r.url, { maxBytes: session.buffer.maxChars, jar });
+			if (seq === shown) session.setPage(styled, text);
+		}
 		else {
 			session.setPage(null);
 			if (text.trim()) session.write("out", text);
