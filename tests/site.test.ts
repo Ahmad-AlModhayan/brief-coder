@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { Asset, inlineAssets, isPhpPage, locateBlock, mimeFor, pageWithScript, pickPage, resolveRelative, runsInPage, siteBlocks, siteFiles, usesDom } from "../src/run/site";
+import { Asset, inlineAssets, isPhpPage, locateBlock, mimeFor, pageWithScript, pickPage, resolveRelative, runsInPage, siteBlocks, siteFiles, usesDom, usesWebRoot } from "../src/run/site";
 import { findFencedBlocks, parseFenceInfo, safeWebPath } from "../src/util/fence";
 
 describe("file= in fences", () => {
@@ -127,6 +127,17 @@ describe("DOM detection", () => {
 		assert.equal(isPhpPage("echo $_GET['q'];"), true);
 		assert.equal(isPhpPage("$l = fgets(STDIN);"), false);
 		assert.equal(isPhpPage("$n = readline('Name: ');"), false);
+	});
+	it("which runs take the note's other files in (the dialog before a run lists them)", () => {
+		const php = { id: "php" };
+		const py = { id: "python" };
+		assert.equal(usesWebRoot(php, parseFenceInfo("php"), "echo 1;"), true);
+		assert.equal(usesWebRoot(php, parseFenceInfo("php"), "$x = fgets(STDIN);"), false);
+		assert.equal(usesWebRoot({ id: "html", inApp: "html" }, parseFenceInfo("html"), "<p>"), true);
+		assert.equal(usesWebRoot({ id: "javascript", inApp: "js" }, parseFenceInfo("js"), "document.title"), true);
+		assert.equal(usesWebRoot({ id: "javascript", inApp: "js" }, parseFenceInfo("js"), "1 + 1"), false);
+		assert.equal(usesWebRoot(py, parseFenceInfo('python file="main.py"'), "print(1)"), true);
+		assert.equal(usesWebRoot(py, parseFenceInfo("python"), "print(1)"), false);
 	});
 	it("PHP that reads its command-line arguments stays a command-line program", () => {
 		assert.equal(isPhpPage("echo $argv[1];"), false);

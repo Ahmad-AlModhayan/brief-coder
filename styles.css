@@ -345,6 +345,16 @@ body .markdown-rendered .coder-has-bar.coder-hide-copy > pre > .copy-code-button
 .coder-view-preview.is-hidden {
 	display: none;
 }
+/* Predict runs a JavaScript page where nobody sees it; it still has to load, so it isn't display: none. */
+.coder-hidden-frame {
+	position: fixed;
+	left: -10000px;
+	top: 0;
+	width: 400px;
+	height: 300px;
+	overflow: hidden;
+	pointer-events: none;
+}
 .coder-view-preview {
 	flex: 1 1 auto;
 	min-height: 0;

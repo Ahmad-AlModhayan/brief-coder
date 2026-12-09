@@ -3,7 +3,8 @@
  *
  * Requests are made from here, not by the preview frame: that way the request panel (method, query,
  * POST fields, cookies) and the cookie jar (so sessions last until the server stops) work the same
- * everywhere, and a redirect is followed and shown. Desktop only; Node modules load on first use.
+ * everywhere, and a redirect is followed and shown. Each request carries the server's secret, which
+ * the router (see ROUTER) asks for before PHP runs. Desktop only; Node modules load through loadNode().
  */
 import type { ChildProcess } from "child_process";
 import { t } from "../i18n";

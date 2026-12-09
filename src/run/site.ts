@@ -82,6 +82,17 @@ export function isPhpPage(code: string): boolean {
 	return !/\b(?:STDIN|readline)\b|\$(?:argv|argc)\b|php:\/\/stdin/i.test(code);
 }
 
+/**
+ * Whether running a block takes the note's other `file=` blocks in: a block marked `file=` (it runs
+ * from the web root), a PHP page (the server serves them all), an HTML block and a JavaScript page
+ * (their stylesheets and scripts are put in the page).
+ */
+export function usesWebRoot(lang: { id: string; inApp?: string }, info: FenceInfo, code: string): boolean {
+	if (info.file !== undefined || lang.inApp === "html") return true;
+	if (lang.id === "php") return isPhpPage(code);
+	return lang.inApp === "js" && runsInPage(info, code);
+}
+
 // ---------- relative files in a page ----------
 
 /** A path inside the root (web root or vault) that `href` points to from the folder `baseDir`, or null for URLs and paths that leave the root. */

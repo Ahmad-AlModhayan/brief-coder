@@ -30,7 +30,7 @@ Checked against the pages above on 2026-11-03.
 | `isDesktopOnly`: Node.js and Electron APIs need desktop | `false`, on purpose: mobile runs JavaScript and HTML and keeps Copy for the rest. `child_process`, `fs`, `path` and `os` are loaded with `require()` on first Run only, and only when `Platform.isDesktopApp && !Platform.isMobile` (`main.ts`, `canSpawn`); `loadNode()` also checks `Platform.isDesktop` itself. See *Known questions* below. |
 | `fundingUrl` only for donations | None set. |
 | No obfuscation, ads, client-side telemetry, self-updating | None. The build is minified with sourcemaps off, from the public TypeScript source. |
-| Disclosures in the README: network use, files outside the vault | *Safety and disclosures*: no network requests, nothing collected; temporary folders in the OS temp directory, removed after each run. |
+| Disclosures in the README: network use, files outside the vault | *Safety and disclosures*: no internet requests, nothing collected. For PHP pages the plugin starts `php -S` on 127.0.0.1 and talks only to it (Node's `http` and `net`, loaded through `loadNode()`); requests carry a per-server secret the router checks before PHP runs. Temporary folders in the OS temp directory, removed after each run; a note's web root lives while its server runs. |
 | Plugin ID not repeated in command IDs; no default hotkeys | Command IDs are `run-*`, `stop-*` and so on; no `hotkeys`. Ctrl/Cmd+Enter is bound inside the code view only. |
 | No `innerHTML`, `outerHTML`, `insertAdjacentHTML` | None. DOM is built with `createEl`, `createDiv`, `setText`. User HTML runs in a sandboxed iframe. |
 | Sentence case in the UI; settings headings with `setHeading()`, no "settings" in them | Yes. |
