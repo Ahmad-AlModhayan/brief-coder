@@ -9,6 +9,7 @@
 import type { ChildProcess } from "child_process";
 import { t } from "../i18n";
 import { isWin, killTree, loadNode, node, spawnSmart } from "./process";
+import { inlineServerStyles } from "./site";
 
 export interface RequestSpec {
 	method: "GET" | "POST";
@@ -172,6 +173,17 @@ export interface RequestOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+
+/**
+ * A page from `server` with its stylesheets put inside it (see inlineServerStyles), each one fetched from
+ * the same server with the page's cookies. Only an answer that is CSS is used, within a few seconds.
+ */
+export function styledPage(server: Pick<PhpServer, "request">, html: string, url: string, opts: RequestOptions = {}): Promise<string> {
+	return inlineServerStyles(html, url, async (path) => {
+		const r = await server.request(emptyRequest(pagePath(path)), { ...opts, timeoutMs: 5000 });
+		return r.status === 200 && (/\bcss\b/i.test(r.contentType) || /\.css$/i.test(path)) ? r.body : null;
+	});
+}
 const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
 
 function randomHex(bytes: number): string {

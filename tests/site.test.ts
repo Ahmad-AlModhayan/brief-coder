@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { Asset, fileReader, inlineAssets, isPhpPage, locateBlock, mimeFor, pageWithScript, pickPage, resolveRelative, runsInPage, siteBlocks, siteFiles, usesDom, usesWebRoot } from "../src/run/site";
+import { Asset, fileReader, inlineAssets, inlineServerStyles, isPhpPage, locateBlock, mimeFor, pageWithScript, pickPage, resolveRelative, runsInPage, siteBlocks, siteFiles, usesDom, usesWebRoot } from "../src/run/site";
 import { findFencedBlocks, parseFenceInfo, safeWebPath } from "../src/util/fence";
 
 describe("file= in fences", () => {
@@ -233,5 +233,42 @@ describe("relative files", () => {
 	it("knows image types", () => {
 		assert.equal(mimeFor("a/b.PNG"), "image/png");
 		assert.equal(mimeFor("a.bin"), "application/octet-stream");
+	});
+});
+
+describe("inlineServerStyles", () => {
+	// A page frame takes Obsidian's style rule, which refuses stylesheets from 127.0.0.1 but allows inline
+	// styles, so a PHP or Node page's stylesheets are fetched from its server and put inside the page.
+	const server = (files: Record<string, string>) => {
+		const asked: string[] = [];
+		const get = async (path: string) => (asked.push(path), files[path] ?? null);
+		return { asked, get };
+	};
+
+	it("puts a linked stylesheet inside the page, keeping its media", async () => {
+		const s = server({ "/sub/style.css": "h1 { color: red }" });
+		const out = await inlineServerStyles('<link rel="stylesheet" href="style.css" media="screen"><h1>x</h1>', "/sub/page.php?q=1", s.get);
+		assert.equal(out, '<style media="screen">h1 { color: red }</style><h1>x</h1>');
+		assert.deepEqual(s.asked, ["/sub/style.css"]);
+	});
+
+	it("points a stylesheet's relative url() at the server, from the stylesheet's folder", async () => {
+		const s = server({ "/css/site.css": 'a { background: url(img/a.png) } b { background: url("/root.png") } c { background: url(data:image/png;base64,AA) } d { background: url(https://x.test/a.png) }' });
+		const out = await inlineServerStyles('<link href="/css/site.css" rel="stylesheet">', "/", s.get);
+		assert.equal(out, '<style>a { background: url("/css/img/a.png") } b { background: url("/root.png") } c { background: url(data:image/png;base64,AA) } d { background: url(https://x.test/a.png) }</style>');
+	});
+
+	it("inlines @import, and leaves a stylesheet it can't get, or one on another site, as a link", async () => {
+		const s = server({ "/main.css": '@import "base.css";\n@import url(theme/dark.css) screen;\nh1{}', "/base.css": "p{}", "/theme/dark.css": "body{}" });
+		const html = '<link rel="stylesheet" href="main.css"><link rel="stylesheet" href="gone.css"><link rel="stylesheet" href="https://cdn.test/x.css"><link rel="icon" href="f.ico">';
+		const out = await inlineServerStyles(html, "/index.php", s.get);
+		assert.equal(out, '<style>p{}\n@media screen{body{}}\nh1{}</style><link rel="stylesheet" href="gone.css"><link rel="stylesheet" href="https://cdn.test/x.css"><link rel="icon" href="f.ico">');
+	});
+
+	it("keeps </style> in a stylesheet from ending the style element, and asks once for a stylesheet linked twice", async () => {
+		const s = server({ "/a.css": "/* </style><script>x()</script> */" });
+		const out = await inlineServerStyles('<link rel="stylesheet" href="a.css"><link rel="stylesheet" href="/a.css">', "/", s.get);
+		assert.ok(!/<\/style><script>/i.test(out));
+		assert.deepEqual(s.asked, ["/a.css"]);
 	});
 });

@@ -95,6 +95,7 @@ const AR: Record<string, string> = {
 	"Listening on 127.0.0.1:{port}.": "يستمع على 127.0.0.1:{port}.",
 	"A server block needs Node.js, and Obsidian can't find it.": "كتلة الخادم تحتاج Node.js، ولا يجده Obsidian.",
 	"Install {n} npm packages?": "تثبيت {n} من حزم npm؟",
+	"Install the npm package {name}?": "تثبيت حزمة npm ‏{name}؟",
 	"The block uses packages that aren't installed: {names}. Brief Coder can install them with npm into its cache folder ({folder}) and reuse them in later runs. Packages run on your computer with your permissions.":
 		"تستخدم الكتلة حزمًا غير مثبّتة: {names}. يستطيع Brief Coder تثبيتها بـ npm في مجلد التخزين المؤقت الخاص به ({folder}) وإعادة استخدامها في المرات التالية. تعمل الحزم على حاسوبك بصلاحياتك.",
 	Install: "تثبيت",

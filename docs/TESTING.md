@@ -105,6 +105,7 @@ page frame). These checks are for the next release run inside Obsidian; they hav
 | The same page, edited to insert a row, Run twice | The second run starts from the note's SQL again (one inserted row, not two) |
 | Settings → Check with PHP installed | Under PHP, a line says whether `pdo_sqlite` is on (with the php.ini fix when it isn't) |
 | JavaScript block `require("http").createServer(…).listen(8080)` | The page shows; status stays running; **Stop** ends it and the port closes |
+| A `css file="style.css"` block linked from an HTML block, a DOM JavaScript block, a PHP page and an Express page (`express.static`) | All four show the styles; Source on the PHP page still shows the `<link>` |
 | Two server blocks on the same port | The second says its port was in use and shows on another port |
 | Block with `const express = require("express")` and `express.static(path.join(__dirname, "public"))`, plus `file="public/index.html"` | One prompt names `express`; on **Install** npm's output shows, then the page; a second run doesn't ask |
 | The same prompt, **Cancel** | Nothing installed; the run says which packages are missing |
