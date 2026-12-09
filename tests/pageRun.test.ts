@@ -42,11 +42,56 @@ describe("running JavaScript that uses the page", () => {
 		await settle();
 	});
 
+	it("a live page isn't cut off by the time limit, and answers prompt from the input box", async () => {
+		const session = new RunSession("k", 10_000);
+		await startRun({ session, lang: languageById("javascript")!, code: "document.title = 'x'", settings: { ...DEFAULT_SETTINGS, timeoutSeconds: 1 }, desktop: false, isBlock: true, block: context("js", "") });
+		assert.equal(session.scriptPage, true);
+		await new Promise((r) => setTimeout(r, 1300));
+		assert.equal(session.status, "running", "still live after the time limit");
+		session.stop();
+		await settle();
+	});
+
+	it("Run again on a live page stops it and starts the new one", async () => {
+		const session = await run("console.log('one')", "js page");
+		const first = session.pageSeq;
+		await run("console.log('two')", "js page", "", session);
+		assert.equal(session.status, "running");
+		assert.ok(session.pageSeq > first);
+		assert.match(session.html ?? "", /two/);
+		session.stop();
+		await settle();
+		assert.equal(session.status, "stopped");
+	});
+
 	it("a blank page when the note has no HTML block", async () => {
 		const session = await run("document.title = 'x'", "js", "");
 		assert.match(session.html ?? "", /^\n?<script>/);
 		session.stop();
 		await settle();
+	});
+
+	it("an HTML block alone is shown as written, with no server", async () => {
+		const session = new RunSession("h", 10_000);
+		await startRun({ session, lang: languageById("html")!, code: "<p>hi</p>", settings: DEFAULT_SETTINGS, desktop: false, isBlock: true, block: context("html", "") });
+		assert.equal(session.status, "done");
+		assert.equal(session.html, "<p>hi</p>");
+		assert.equal(session.page, null);
+		assert.equal(session.scriptPage, false);
+	});
+
+	it("an HTML block gets the note's files: its stylesheet and script are put in the page", async () => {
+		const session = new RunSession("h", 10_000);
+		const block: BlockContext = {
+			...context("html", ""),
+			files: [
+				{ path: "css/store.css", lang: "css", code: "ul { color: red }" },
+				{ path: "app.js", lang: "js", code: "console.log('app')" },
+			],
+		};
+		await startRun({ session, lang: languageById("html")!, code: '<link rel="stylesheet" href="css/store.css"><script src="app.js"></script><ul></ul>', settings: DEFAULT_SETTINGS, desktop: false, isBlock: true, block });
+		assert.equal(session.status, "done");
+		assert.match(session.html ?? "", /<style>ul \{ color: red \}<\/style><script>console\.log\('app'\)<\/script><ul><\/ul>/);
 	});
 
 	it("plain JavaScript, and a worker fence option, keep the worker", async () => {

@@ -1,10 +1,10 @@
 /** Chooses the right runner for a language and drives a RunSession through one run. */
-import type { LanguageDef } from "../languages";
+import { LanguageDef, languageById } from "../languages";
 import { t } from "../i18n";
 import type { CoderSettings } from "../settings";
 import { FenceInfo, hashString } from "../util/fence";
 import { startWorkerJs } from "./inapp";
-import { isPhpPage, pageWithScript, runsInPage } from "./site";
+import { Asset, dirOf, inlineAssets, isPhpPage, pageWithScript, runsInPage } from "./site";
 import type { SiteFile } from "./site";
 import type { RunExit, RunHandle, RunSession } from "./session";
 import type { SiteRegistry } from "./webroot";
@@ -52,7 +52,14 @@ export function canRun(lang: LanguageDef | undefined, desktop: boolean): boolean
 
 export async function startRun(o: StartRunOptions): Promise<void> {
 	const { session, lang, settings } = o;
-	if (session.running) return;
+	if (session.running) {
+		// A live page (waiting for clicks) gives way to the new run; anything else is still working.
+		const old = session.handle;
+		if (!old?.live) return;
+		session.stop();
+		await old.done; // its own end() runs first, so the old run is finished before the new one begins
+		if (session.running) return;
+	}
 	session.buffer.maxChars = Math.max(16, settings.maxOutputKB) * 1024; // settings apply to the next run
 	session.begin(lang.name);
 	const source = o.isBlock && lang.prepare ? lang.prepare(o.code) : o.code;
@@ -63,10 +70,12 @@ export async function startRun(o: StartRunOptions): Promise<void> {
 	};
 	let timer: number | undefined;
 	let release: (() => void) | undefined;
-	let kept = false; // a live page keeps the timer and the web root until it is stopped
+	let kept = false; // a live page keeps the web root until it is stopped
 	try {
-		if (lang.inApp === "html") {
-			session.html = source;
+		const b = o.block;
+		const phpFiles = !!b && o.desktop && b.files.some((f) => /\.php$/i.test(f.path));
+		if (lang.inApp === "html" && !phpFiles) {
+			session.html = b ? await htmlWithFiles(source, b) : source;
 			session.finish({ code: 0 });
 			return;
 		}
@@ -78,15 +87,24 @@ export async function startRun(o: StartRunOptions): Promise<void> {
 			}, settings.timeoutSeconds * 1000);
 		}
 		let handle: RunHandle;
-		const pageJs = lang.inApp === "js" && o.block && runsInPage(o.block.info, o.code);
-		const phpPage = lang.id === "php" && o.desktop && o.block && isPhpPage(o.code);
-		if (pageJs && o.block) {
+		const pageJs = lang.inApp === "js" && b && runsInPage(b.info, o.code);
+		const phpPage = lang.id === "php" && o.desktop && b && isPhpPage(o.code);
+		if (pageJs && b) {
 			session.command = "page frame (sandboxed)";
-			handle = startPageJs(session, pageWithScript(o.block.pageHtml, o.code));
-		} else if (phpPage && o.block) {
+			handle = startPageJs(session, pageWithScript(b.pageHtml, o.code));
+		} else if (lang.inApp === "html" && b) {
+			// An HTML block in a note with PHP files: its links and forms go to the note's server (save.php).
+			const html = await htmlWithFiles(source, b);
 			const { startPhpPage } = await import("./phpPage");
-			const b = o.block;
-			const path = b.file ?? `__block_${hashString(o.code)}.php`;
+			const site = await b.registry.open(b.noteKey, b.files.map((f) => (f.path === b.file ? { ...f, code: source } : f)));
+			release = () => b.registry.release(site);
+			if (stoppedEarly()) return;
+			session.command = "php -S 127.0.0.1 (this note only)";
+			handle = await startPhpPage({ session, registry: b.registry, site, lang: languageById("php") ?? lang, settings, path: b.file ?? "", html });
+		} else if (phpPage && b) {
+			const { startPhpPage } = await import("./phpPage");
+			// An unmarked block keeps one name across edits (from its place in the note); the next build of the root removes it.
+			const path = b.file ?? `__block_${hashString(session.key)}.php`;
 			const files = [...b.files.filter((f) => f.path !== b.file), { path, lang: "php", code: source }];
 			const site = await b.registry.open(b.noteKey, files);
 			release = () => b.registry.release(site);
@@ -142,7 +160,10 @@ export async function startRun(o: StartRunOptions): Promise<void> {
 			release?.();
 		};
 		if (handle.live) {
-			// A page waiting for clicks: Run-all moves on, and the page ends with Stop (or the time limit).
+			// A page waiting for clicks: Run-all moves on, and the page stays live until Stop or the next run.
+			// The time limit is for programs that run on their own, so it doesn't cut a live page off.
+			if (timer) window.clearTimeout(timer);
+			timer = undefined;
 			kept = true;
 			void handle.done.then(end);
 			return;
@@ -163,8 +184,16 @@ export async function startRun(o: StartRunOptions): Promise<void> {
 function startPageJs(session: RunSession, html: string): RunHandle {
 	let finish!: (exit: RunExit) => void;
 	const done = new Promise<RunExit>((resolve) => (finish = resolve));
+	session.scriptPage = true;
 	session.setPage(html);
-	return { live: true, stop: () => finish({ code: null, signal: "SIGTERM" }), done };
+	return { live: true, stop: () => finish({ code: null, signal: "SIGTERM" }), finish: () => finish({ code: 0 }), done };
+}
+
+/** An HTML block with the note's files in it: relative stylesheets, scripts and images of the web root are put inside the page. */
+async function htmlWithFiles(html: string, b: BlockContext): Promise<string> {
+	if (!b.files.length) return html;
+	const byPath = new Map<string, Asset>(b.files.map((f) => [f.path.toLowerCase(), { text: f.code }]));
+	return (await inlineAssets(html, dirOf(b.file ?? ""), async (p) => byPath.get(p.toLowerCase()) ?? null)).html;
 }
 
 async function useWorker(o: StartRunOptions): Promise<boolean> {

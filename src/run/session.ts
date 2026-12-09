@@ -13,6 +13,8 @@ export interface RunHandle {
 	stop(): void;
 	/** The run stays on screen after the program is up (a page frame, waiting for clicks) until Stop: the runner returns without waiting. */
 	live?: boolean;
+	/** Ends a live run as finished rather than stopped (Predict, once the page has loaded). */
+	finish?(): void;
 	/** Present when the program accepts typed input. */
 	writeStdin?(text: string): void;
 	done: Promise<RunExit>;
@@ -55,8 +57,10 @@ export class RunSession implements RunSink {
 	source: string | null = null;
 	/** Changes with every page shown, so the same HTML shown again still reloads. */
 	pageSeq = 0;
-	/** Set for PHP pages. */
+	/** Set for PHP pages, and for HTML blocks whose note has PHP files (links and forms go to its server). */
 	page: PageControl | null = null;
+	/** A JavaScript block's page (page mode): a `prompt` or `confirm` while it loads is answered in the input box. */
+	scriptPage = false;
 	handle: RunHandle | null = null;
 	/** True when the current run was stopped from the UI (shown as "Stopped", not "Failed"). */
 	stoppedByUser = false;
@@ -119,6 +123,7 @@ export class RunSession implements RunSink {
 		this.html = null;
 		this.source = null;
 		this.page = null;
+		this.scriptPage = false;
 		this.pageSeq++;
 		this.exit = null;
 		this.label = label;

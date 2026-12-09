@@ -18,9 +18,9 @@ import {
 import { FileSystemAdapter, Notice, Scope, TextFileView, TFile, WorkspaceLeaf, arrayBufferToBase64, setIcon } from "obsidian";
 import type CoderPlugin from "../main";
 import { LanguageDef, languageForExtension } from "../languages";
-import { HtmlViewMode, dirOf, initialMode, isHtmlFile, linkTarget, otherMode, vaultReader } from "../run/htmlFile";
+import { HtmlViewMode, MAX_ASSET_BYTES, initialMode, isHtmlFile, linkTarget, otherMode, vaultReader } from "../run/htmlFile";
 import { canRun } from "../run/runner";
-import { inlineAssets } from "../run/site";
+import { dirOf, inlineAssets } from "../run/site";
 import { isLargeFile, wrapsLines } from "../settings";
 import { RunSession } from "../run/session";
 import { editorTheme, languageFor, themeHighlighting } from "./highlight";
@@ -300,6 +300,7 @@ export class CodeView extends TextFileView {
 			const f = vault.getAbstractFileByPath(path);
 			return f instanceof TFile ? f : null;
 		};
+		const skipped: string[] = [];
 		const reader = vaultReader(
 			async (path) => {
 				const f = fileAt(path);
@@ -307,12 +308,15 @@ export class CodeView extends TextFileView {
 			},
 			async (path) => {
 				const f = fileAt(path);
-				return f && f.stat.size <= 5 * 1024 * 1024 ? vault.readBinary(f) : null;
+				if (!f) return null;
+				return f.stat.size > MAX_ASSET_BYTES ? "too-large" : vault.readBinary(f);
 			},
 			arrayBufferToBase64,
+			(path) => skipped.push(path),
 		);
 		const page = await inlineAssets(this.getViewData(), dirOf(file.path), reader);
 		if (id !== this.renderId || this.mode !== "preview") return; // a newer render, or the user went back to Source
+		if (skipped.length) new Notice(t("Left out of the page (larger than {n} MB): {files}", { n: MAX_ASSET_BYTES / 1024 / 1024, files: skipped.join(", ") }));
 		this.pageFiles = new Set(page.used);
 		this.frame?.destroy();
 		this.previewHost.empty();

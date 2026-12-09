@@ -6,6 +6,7 @@ import type { RunSession } from "../run/session";
 import type { PageControl } from "../run/session";
 import type { RequestSpec } from "../run/php";
 import { PageFrame, waitingHint } from "./pageFrame";
+import { dirOf } from "../run/site";
 import { formatDuration } from "../util/text";
 
 interface Parts {
@@ -237,7 +238,8 @@ export class OutputView {
 			html,
 			scripts: true,
 			// A PHP page's links and forms go to the note's server, and its relative files load from there.
-			bridge: control ? { navigate: true, base: `http://127.0.0.1:${control.port}/${directory(control.request.path)}` } : undefined,
+			// Only a JavaScript block's page answers prompt/confirm from the input box; other pages keep the frame's own dialogs.
+			bridge: { replay: s.scriptPage, ...(control ? { navigate: true, base: `http://127.0.0.1:${control.port}/${folderOf(control.request.path)}` } : {}) },
 			autoHeight: true,
 			onOutput: (kind, text) => s.write(kind, text),
 			onNav: control ? (nav) => void control.navigate(nav.url, nav.method, nav.fields) : undefined,
@@ -283,28 +285,23 @@ export class OutputView {
 	}
 
 	private buildRequestPanel(p: Parts, control: PageControl): HTMLElement {
-		const el = createDiv({ cls: "coder-request" });
+		// Built inside the panel, never with the global helpers, so it belongs to the panel's window (popouts too).
+		const el = p.el.createDiv({ cls: "coder-request" });
 		p.el.insertBefore(el, p.bodyEl);
 		const details = el.createEl("details");
 		details.createEl("summary", { text: t("Request") });
-		const field = (label: string, input: HTMLElement): void => {
-			const row = details.createDiv({ cls: "coder-request-row" });
-			row.createEl("label", { text: label });
-			row.appendChild(input);
+		const row = (label: string): HTMLElement => {
+			const r = details.createDiv({ cls: "coder-request-row" });
+			r.createEl("label", { text: label });
+			return r;
 		};
-		const method = createEl("select", { attr: { "aria-label": t("Method") } });
+		const method = row(t("Method")).createEl("select", { attr: { "aria-label": t("Method") } });
 		for (const m of ["GET", "POST"]) method.createEl("option", { text: m, value: m });
-		const path = createEl("input", { attr: { type: "text", spellcheck: "false", dir: "ltr", "aria-label": t("Page") } });
-		const query = createEl("input", { attr: { type: "text", spellcheck: "false", dir: "ltr", placeholder: "q=0&name=", "aria-label": t("Query string") } });
-		const fields = createEl("textarea", { attr: { rows: "3", spellcheck: "false", dir: "ltr", placeholder: "name=value", "aria-label": t("POST fields") } });
-		const cookies = createEl("input", { attr: { type: "text", spellcheck: "false", dir: "ltr", placeholder: "name=value; other=value", "aria-label": t("Cookies") } });
-		field(t("Method"), method);
-		field(t("Page"), path);
-		field(t("Query string"), query);
-		const fieldsRow = details.createDiv({ cls: "coder-request-row" });
-		fieldsRow.createEl("label", { text: t("POST fields") });
-		fieldsRow.appendChild(fields);
-		field(t("Cookies"), cookies);
+		const path = row(t("Page")).createEl("input", { attr: { type: "text", spellcheck: "false", dir: "ltr", "aria-label": t("Page") } });
+		const query = row(t("Query string")).createEl("input", { attr: { type: "text", spellcheck: "false", dir: "ltr", placeholder: "q=0&name=", "aria-label": t("Query string") } });
+		const fieldsRow = row(t("POST fields"));
+		const fields = fieldsRow.createEl("textarea", { attr: { rows: "3", spellcheck: "false", dir: "ltr", placeholder: "name=value", "aria-label": t("POST fields") } });
+		const cookies = row(t("Cookies")).createEl("input", { attr: { type: "text", spellcheck: "false", dir: "ltr", placeholder: "name=value; other=value", "aria-label": t("Cookies") } });
 		const toggle = () => fieldsRow.toggleClass("is-hidden", method.value !== "POST");
 		method.addEventListener("change", toggle);
 		const actions = details.createDiv({ cls: "coder-request-actions" });
@@ -350,8 +347,8 @@ export class OutputView {
 	}
 }
 
-/** The folder of a page path with a closing slash ("shop/cart.php" gives "shop/"), for relative links. */
-function directory(path: string): string {
-	const i = path.lastIndexOf("/");
-	return i < 0 ? "" : path.slice(0, i + 1);
+/** The folder of a page path with a closing slash ("shop/cart.php" gives "shop/"), encoded for the page's base address. */
+function folderOf(path: string): string {
+	const dir = dirOf(path);
+	return dir ? `${dir.split("/").map((s) => encodeURIComponent(s)).join("/")}/` : "";
 }

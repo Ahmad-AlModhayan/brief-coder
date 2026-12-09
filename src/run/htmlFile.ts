@@ -1,5 +1,5 @@
 /** Opening vault HTML files rendered: which view opens first, where a link goes, and how a page's files are read (pure, unit-tested). */
-import { Asset, mimeFor, resolveRelative } from "./site";
+import { Asset, dirOf, mimeFor, resolveRelative } from "./site";
 
 export type HtmlViewMode = "preview" | "source";
 
@@ -16,7 +16,7 @@ export function otherMode(mode: HtmlViewMode): HtmlViewMode {
 	return mode === "preview" ? "source" : "preview";
 }
 
-export const dirOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+export { dirOf }; // one helper for every root (see site.ts)
 
 export type LinkTarget = { kind: "vault"; path: string } | { kind: "web"; url: string };
 
@@ -33,12 +33,15 @@ export const MAX_ASSET_BYTES = 5 * 1024 * 1024;
 
 /**
  * Reads a page's relative files from the vault: stylesheets and scripts as text, anything else as data
- * for `src`/`url()`. `readText` and `readBinary` return null for a path that isn't a file in the vault.
+ * for `src`/`url()`. `readText` and `readBinary` return null for a path that isn't a file in the vault;
+ * `readBinary` may say "too-large" without reading the file. A file over MAX_ASSET_BYTES stays a link,
+ * and `onSkip` hears about it so the view can say so.
  */
 export function vaultReader(
 	readText: (path: string) => Promise<string | null>,
-	readBinary: (path: string) => Promise<ArrayBuffer | null>,
+	readBinary: (path: string) => Promise<ArrayBuffer | "too-large" | null>,
 	toBase64: (data: ArrayBuffer) => string,
+	onSkip: (path: string) => void = () => undefined,
 ): (path: string) => Promise<Asset | null> {
 	return async (path) => {
 		if (TEXT_FILES.test(path)) {
@@ -46,6 +49,10 @@ export function vaultReader(
 			return text === null ? null : { text };
 		}
 		const data = await readBinary(path);
-		return data && data.byteLength <= MAX_ASSET_BYTES ? { data: toBase64(data), mime: mimeFor(path) } : null;
+		if (data === "too-large" || (data && data.byteLength > MAX_ASSET_BYTES)) {
+			onSkip(path);
+			return null;
+		}
+		return data ? { data: toBase64(data), mime: mimeFor(path) } : null;
 	};
 }

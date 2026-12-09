@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { dirOf, initialMode, isHtmlFile, linkTarget, otherMode, vaultReader } from "../src/run/htmlFile";
+import { MAX_ASSET_BYTES, dirOf, initialMode, isHtmlFile, linkTarget, otherMode, vaultReader } from "../src/run/htmlFile";
 import { inlineAssets } from "../src/run/site";
 
 describe("HTML file views", () => {
@@ -67,6 +67,19 @@ describe("relative files of an HTML file", () => {
 		const { html: out, used } = await inlineAssets(html, "site", reader);
 		assert.equal(out, html);
 		assert.deepEqual(used, []);
+	});
+
+	it("an image over the size cap stays out of the page, and is reported", async () => {
+		const skipped: string[] = [];
+		const big = vaultReader(
+			async () => null,
+			async (p) => (p === "huge.png" ? new ArrayBuffer(MAX_ASSET_BYTES + 1) : null),
+			() => "x",
+			(p) => skipped.push(p),
+		);
+		const { html: out } = await inlineAssets('<img src="huge.png"><img src="none.png">', "", big);
+		assert.equal(out, '<img src="huge.png"><img src="none.png">');
+		assert.deepEqual(skipped, ["huge.png"]);
 	});
 
 	it("a sibling folder is reachable the way the page wrote it (the vault is the root)", async () => {

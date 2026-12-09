@@ -14,6 +14,7 @@ import { BlockContext, startRun } from "../src/run/runner";
 import { RunSession } from "../src/run/session";
 import { siteBlocks, siteFiles } from "../src/run/site";
 import { SiteRegistry } from "../src/run/webroot";
+import { predictRunOf } from "../src/predict/flow";
 import { DEFAULT_SETTINGS } from "../src/settings";
 import { parseFenceInfo } from "../src/util/fence";
 
@@ -221,6 +222,57 @@ describe("PHP pages", () => {
 		const server = await registry.php((await registry.open("bind.md", [])) as never, languageById("php")!, DEFAULT_SETTINGS);
 		assert.ok(server.port > 0);
 		await registry.stop("bind.md");
+	});
+});
+
+describe("HTML blocks and Predict in a note with PHP files", () => {
+	it("an HTML block's form posts to the note's save.php, and its stylesheet is in the page", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		const note = [
+			'```css file="css/store.css"',
+			"form { color: green }",
+			"```",
+			'```php file="save.php"',
+			"<?php echo '<p>Saved ' . htmlspecialchars($_POST['name'] ?? '') . '</p>';",
+			"```",
+			"```html",
+			'<link rel="stylesheet" href="css/store.css"><form method="post" action="save.php"><input name="name"></form>',
+			"```",
+		].join("\n");
+		const { session } = await runNote(note, 2, "form.md");
+		assert.equal(session.status, "done");
+		assert.match(session.html ?? "", /<style>form \{ color: green \}<\/style><form/);
+		const page = session.page!;
+		assert.ok(page, "links and forms go to the note's server");
+		await page.navigate(`http://127.0.0.1:${page.port}/save.php`, "POST", "name=Huda");
+		assert.match(session.html ?? "", /<p>Saved Huda<\/p>/);
+		await registry.stop("form.md");
+	});
+
+	it("an unmarked PHP block keeps one file name across edits, and it goes when another block runs", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		const a = await runNote('```php\n<?php echo basename(__FILE__);\n```', 0, "scratch.md");
+		const name = a.out;
+		assert.match(name, /^__block_[0-9a-f]+\.php$/);
+		const b = await runNote('```php\n<?php echo basename(__FILE__) . "!";\n```', 0, "scratch.md");
+		assert.equal(b.out, `${name}!`, "the edited block is served under the same name");
+		const other = await runNote('```php file="x.php"\n<?php echo implode(",", glob("__block_*"));\n```', 0, "scratch.md");
+		assert.equal(other.out, "", "no scratch file is left behind");
+		await registry.stop("scratch.md");
+	});
+
+	it("Predict gets the rendered page of a PHP block, and a file= include works there", { timeout: 60_000 }, async (t) => {
+		if (!(await available("php"))) return t.skip("PHP isn't installed here");
+		const note = '```php file="lib.php"\n<?php function hi() { return "<h1>Hi</h1>"; }\n```\n```php\n<?php include "lib.php"; echo hi();\n```';
+		const blocks = siteBlocks(note);
+		const b = blocks[1];
+		const session = new RunSession("predict|predict.md|1", 200_000);
+		const ctx: BlockContext = { noteKey: "predict.md", registry, files: siteFiles(blocks).files, info: parseFenceInfo("php"), pageHtml: "" };
+		await startRun({ session, lang: languageById("php")!, code: b.code, settings: DEFAULT_SETTINGS, desktop: true, isBlock: true, block: ctx, closeStdin: true });
+		const run = predictRunOf(session);
+		assert.ok(run);
+		assert.match(run.html ?? "", /<h1>Hi<\/h1>/);
+		await registry.stop("predict.md");
 	});
 });
 

@@ -38,18 +38,32 @@ function dom(html: string): string {
 	}
 }
 
+/** A recorded message in the dumped page: JSON whose quotes may be written as `&quot;`. */
+const msg = (json: string): RegExp => new RegExp(json.replace(/"/g, '(?:&quot;|")'));
+/** Only the recorded messages, not the page's own script text. */
+const logOf = (out: string): string => /<pre id="log">([\s\S]*?)<\/pre>/.exec(out)?.[1] ?? "";
 const RECORD = `<script>window.addEventListener("message", function (e) { if (e.data && e.data.__coder) { var l = document.getElementById("log"); l.textContent += JSON.stringify(e.data) + "\\n"; } });</script>`;
 const PAGE = `<ul id="list"><li>one</li></ul><pre id="log"></pre>`;
 
 describe("bridge script", () => {
 	it("is one script with no stray closing tag", () => {
-		const doc = previewDocument("<p>x</p>", "tok", { answers: ["a</script>b"], navigate: true, base: "http://127.0.0.1:1/" });
+		const doc = previewDocument("<p>x</p>", "tok", { replay: true, answers: ["a</script>b"], navigate: true, base: "http://127.0.0.1:1/" });
 		assert.equal(doc.match(/<\/script>/g)?.length, 1 + 0, "only the bridge's own closing tag");
 		assert.match(doc, /<base href="http:\/\/127\.0\.0\.1:1\/">/);
 	});
 	it("without navigation, links and forms are left alone", () => {
 		assert.ok(!htmlBridgeScript("t").includes('"submit"'));
 		assert.ok(htmlBridgeScript("t", { navigate: true }).includes('"submit"'));
+	});
+	it("without replay (HTML blocks, PHP pages, HTML files), alert, prompt and confirm are the frame's own", () => {
+		const plain = htmlBridgeScript("t");
+		for (const d of ["alert", "prompt", "confirm"]) assert.ok(!plain.includes(`window.${d}=`), d);
+		assert.ok(htmlBridgeScript("t", { replay: true }).includes("window.prompt="));
+	});
+	it("messages have descriptive kinds and fields", () => {
+		const js = htmlBridgeScript("t", { replay: true, navigate: true });
+		for (const k of ["output", "height", "need-input", "navigate", "loaded"]) assert.ok(js.includes(`"${k}"`), k);
+		assert.doesNotMatch(js, /\bk:"/, "no one-letter kinds");
 	});
 });
 
@@ -62,7 +76,8 @@ console.log("items:", ul.children.length);`;
 		const out = dom(previewDocument(RECORD + pageWithScript(`<body>${PAGE}</body>`, code), "tok"));
 		assert.match(out, /<li>one<\/li><li>two<\/li><li>three<\/li>/);
 		assert.match(out, /items:/);
-		assert.match(out, /&quot;k&quot;:&quot;b&quot;|"k":"b"/, "console output is sent to the panel");
+		assert.match(out, msg('"kind":"output"'), "console output is sent to the panel");
+		assert.match(out, msg('"kind":"loaded"'), "the panel is told when the page has loaded");
 	});
 
 	it("an uncaught error reaches the output", { timeout: 90_000 }, (t) => {
@@ -73,27 +88,49 @@ console.log("items:", ul.children.length);`;
 
 	it("alert goes to the output, not to a dialog", { timeout: 90_000 }, (t) => {
 		if (!browser) return t.skip("no Edge or Chrome here");
-		const out = dom(previewDocument(RECORD + pageWithScript(`<body>${PAGE}</body>`, "alert('hello'); document.getElementById('list').dataset.after = 'yes';"), "tok"));
+		const out = dom(previewDocument(RECORD + pageWithScript(`<body>${PAGE}</body>`, "alert('hello'); document.getElementById('list').dataset.after = 'yes';"), "tok", { replay: true }));
 		assert.match(out, /\[alert\] hello/);
 		assert.match(out, /data-after="yes"/, "the script went on after alert");
 	});
 
-	it("prompt waits for a typed answer, then the page runs again with it", { timeout: 90_000 }, (t) => {
+	it("prompt while the page loads waits for a typed answer, then the page runs again with it", { timeout: 90_000 }, (t) => {
 		if (!browser) return t.skip("no Edge or Chrome here");
 		const code = `const name = prompt("Name?");
 document.getElementById("list").dataset.name = name;
 const ok = confirm("Sure?");
 document.getElementById("list").dataset.ok = String(ok);`;
 		const page = RECORD + pageWithScript(`<body>${PAGE}</body>`, code);
-		const first = dom(previewDocument(page, "tok"));
-		assert.match(first, /&quot;k&quot;:&quot;need&quot;,&quot;t&quot;:&quot;prompt&quot;,&quot;m&quot;:&quot;Name\?&quot;|"k":"need","t":"prompt","m":"Name\?"/);
+		const first = dom(previewDocument(page, "tok", { replay: true }));
+		assert.match(first, msg('"kind":"need-input","dialog":"prompt","message":"Name\\?"'));
 		assert.doesNotMatch(first, /data-name/, "the script stopped at the prompt");
-		const second = dom(previewDocument(page, "tok", { answers: ["Ali"] }));
+		const second = dom(previewDocument(page, "tok", { replay: true, answers: ["Ali"] }));
 		assert.match(second, /data-name="Ali"/);
-		assert.match(second, /"t":"confirm"|&quot;t&quot;:&quot;confirm&quot;/, "now it waits at the confirm");
-		const third = dom(previewDocument(page, "tok", { answers: ["Ali", "yes"] }));
+		assert.match(second, msg('"dialog":"confirm"'), "now it waits at the confirm");
+		const third = dom(previewDocument(page, "tok", { replay: true, answers: ["Ali", "yes"] }));
 		assert.match(third, /data-ok="true"/);
 		assert.match(third, /\[prompt\] Name\? → Ali/);
+	});
+
+	it("a page that catches the waiting error prints nothing after it", { timeout: 90_000 }, (t) => {
+		if (!browser) return t.skip("no Edge or Chrome here");
+		const code = `try { prompt("Name?"); } catch (e) {}
+console.log("after-catch");`;
+		const out = dom(previewDocument(RECORD + pageWithScript(`<body>${PAGE}</body>`, code), "tok", { replay: true }));
+		assert.match(logOf(out), msg('"kind":"need-input"'));
+		assert.doesNotMatch(logOf(out), /after-catch/);
+	});
+
+	it("after the page has loaded, prompt is the frame's own dialog: no replay, so a click isn't lost", { timeout: 90_000 }, (t) => {
+		if (!browser) return t.skip("no Edge or Chrome here");
+		const code = `window.addEventListener("load", function () { setTimeout(function () {
+  var l = document.getElementById("list");
+  try { l.dataset.later = prompt("Later?"); } catch (e) { l.dataset.later = "threw"; }
+}, 0); });`;
+		// A headless browser would block on a real dialog: this stand-in, set before the bridge, plays the frame's own prompt.
+		const native = `<script>window.prompt = function (m) { return "native " + m; };</script>`;
+		const out = dom(native + previewDocument(RECORD + pageWithScript(`<body>${PAGE}</body>`, code), "tok", { replay: true }));
+		assert.match(out, /data-later="native Later\?"/);
+		assert.doesNotMatch(logOf(out), msg('"kind":"need-input"'));
 	});
 
 	it("links and forms report where they go instead of navigating", { timeout: 90_000 }, (t) => {
@@ -103,7 +140,8 @@ document.getElementById("list").dataset.ok = String(ok);`;
 		const out = dom(previewDocument(RECORD + pageWithScript(`<body>${body}</body>`, code), "tok", { navigate: true, base: "http://127.0.0.1:9/dir/" }));
 		assert.match(out, /next\.php\?x=1/);
 		assert.match(out, /http:\/\/127\.0\.0\.1:9\/dir\/next\.php\?x=1/);
-		assert.match(out, /(?:&quot;|")f(?:&quot;|"):(?:&quot;|")n=Ali&amp;act=save|"f":"n=Ali&act=save"/);
+		assert.match(out, msg('"kind":"navigate"'));
+		assert.match(out, msg('"fields":"n=Ali&amp;act=save"'));
 		assert.match(out, /POST/);
 	});
 });

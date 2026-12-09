@@ -170,7 +170,15 @@ export function startWorkerJs(code: string, sink: RunSink): RunHandle {
 }
 
 export interface BridgeOptions {
-	/** Typed answers for `prompt` and `confirm`, in the order the page asks. A page asking for one more stops and waits for it. */
+	/**
+	 * JavaScript blocks in page mode: while the page loads, `prompt` and `confirm` are answered from
+	 * typed input (the page loads again with the answers so far) and `alert` is a line in the output.
+	 * Once the page has loaded (event handlers), `prompt` and `confirm` are the frame's own dialogs, so
+	 * a click is never lost to a reload. Off (HTML blocks, PHP pages, HTML files), all three are the
+	 * frame's own dialogs.
+	 */
+	replay?: boolean;
+	/** Typed answers for `prompt` and `confirm`, in the order the page asks (with `replay`). A page asking for one more stops and waits for it. */
 	answers?: string[];
 	/** Links and forms report where they go instead of navigating (PHP pages, vault HTML files). */
 	navigate?: boolean;
@@ -186,33 +194,54 @@ function inScript(value: unknown): string {
 	return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
+/** What the page frame's script tells the output panel (`kind` of each message). */
+export const FRAME_MESSAGE = {
+	/** `batch`: console lines and errors, as `[stream, text]` pairs. */
+	output: "output",
+	/** `height`: the page's height in pixels. */
+	height: "height",
+	/** `dialog` ("prompt" or "confirm") and `message`: the page waits for a typed answer (replay only). */
+	needInput: "need-input",
+	/** `href` as written, `url` made absolute, `method`, and `fields` of a POST: a link or a form (navigate only). */
+	navigate: "navigate",
+	/** The page has loaded and its output so far has been sent. */
+	loaded: "loaded",
+} as const;
+
+const M = FRAME_MESSAGE;
+
 /**
  * Script injected into HTML previews: forwards console output and errors to the output panel,
- * reports the page height so the preview fits its content (see `previewDocument`), and answers
- * `alert`, `prompt` and `confirm` in the output instead of with a dialog.
+ * reports the page height so the preview fits its content (see `previewDocument`), and, with
+ * `replay`, answers `alert`, `prompt` and `confirm` while the page loads (see BridgeOptions).
  */
 export function htmlBridgeScript(token: string, o: BridgeOptions = {}): string {
-	const dialogs = `var A=${inScript(o.answers ?? [])},ai=0;
-function ask(k,m){if(ai<A.length){var a=String(A[ai++]);s("out",["["+k+"] "+m+" → "+a]);return a}fl();p({k:"need",t:k,m:String(m==null?"":m)});throw new Error("${NEED_INPUT}")}
+	// W: the page asked for an answer and is being stopped. A page that catches the error can't go on
+	// printing: its output is dropped, and the panel removes the frame as soon as the message arrives.
+	const dialogs = o.replay
+		? `var A=${inScript(o.answers ?? [])},ai=0,L=0,NP=window.prompt,NC=window.confirm;
+window.addEventListener("load",function(){L=1});
+function ask(k,m){if(ai<A.length){var a=String(A[ai++]);s("out",["["+k+"] "+m+" → "+a]);return a}if(!W){fl();W=1;p({kind:"${M.needInput}",dialog:k,message:String(m==null?"":m)})}throw new Error("${NEED_INPUT}")}
 window.alert=function(m){s("out",["[alert] "+m])};
-window.prompt=function(m,d){return ask("prompt",m)};
-window.confirm=function(m){return /^\\s*(y|yes|ok|true|1)\\s*$/i.test(ask("confirm",m))};`;
-	const nav = o.navigate
-		? `document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a||e.defaultPrevented||e.button||e.ctrlKey||e.metaKey||e.shiftKey)return;var h=a.getAttribute("href");if(!h||h.charAt(0)==="#"||/^(javascript|mailto|tel):/i.test(h))return;e.preventDefault();p({k:"nav",h:h,u:a.href,m:"GET"})},true);
-document.addEventListener("submit",function(e){var f=e.target;if(e.defaultPrevented||!f||!f.getAttribute)return;e.preventDefault();var m=(f.getAttribute("method")||"get").toUpperCase(),h=f.getAttribute("action")||"",u=f.action||document.baseURI,q=new URLSearchParams();new FormData(f).forEach(function(v,k){if(typeof v==="string")q.append(k,v)});if(e.submitter&&e.submitter.name)q.append(e.submitter.name,e.submitter.value);if(m==="POST")p({k:"nav",h:h,u:u,m:"POST",f:q.toString()});else p({k:"nav",h:h,u:u.split("?")[0].split("#")[0]+"?"+q.toString(),m:"GET"})},true);`
+window.prompt=function(m,d){return L?NP.call(window,m,d):ask("prompt",m)};
+window.confirm=function(m){return L?NC.call(window,m):/^\\s*(y|yes|ok|true|1)\\s*$/i.test(ask("confirm",m))};`
 		: "";
-	return `<script>(function(){var T=${inScript(token)};function p(m){m.__coder=T;try{parent.postMessage(m,"*")}catch(e){}}
-var B=[],N=0,F=0,st=setTimeout;function fl(){F=0;if(B.length){p({k:"b",b:B});B=[];N=0}}
-function s(k,a){var t=Array.prototype.map.call(a,function(x){try{return typeof x==="string"?x:JSON.stringify(x)}catch(e){return String(x)}}).join(" ")+"\\n";var l=B[B.length-1];if(l&&l[0]===k)l[1]+=t;else B.push([k,t]);N+=t.length;if(N>32768)fl();else if(!F)F=st(fl,30)}
+	const nav = o.navigate
+		? `document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a||e.defaultPrevented||e.button||e.ctrlKey||e.metaKey||e.shiftKey)return;var h=a.getAttribute("href");if(!h||h.charAt(0)==="#"||/^(javascript|mailto|tel):/i.test(h))return;e.preventDefault();p({kind:"${M.navigate}",href:h,url:a.href,method:"GET"})},true);
+document.addEventListener("submit",function(e){var f=e.target;if(e.defaultPrevented||!f||!f.getAttribute)return;e.preventDefault();var m=(f.getAttribute("method")||"get").toUpperCase(),h=f.getAttribute("action")||"",u=f.action||document.baseURI,q=new URLSearchParams();new FormData(f).forEach(function(v,k){if(typeof v==="string")q.append(k,v)});if(e.submitter&&e.submitter.name)q.append(e.submitter.name,e.submitter.value);if(m==="POST")p({kind:"${M.navigate}",href:h,url:u,method:"POST",fields:q.toString()});else p({kind:"${M.navigate}",href:h,url:u.split("?")[0].split("#")[0]+"?"+q.toString(),method:"GET"})},true);`
+		: "";
+	return `<script>(function(){var T=${inScript(token)},W=0;function p(m){m.__coder=T;try{parent.postMessage(m,"*")}catch(e){}}
+var B=[],N=0,F=0,st=setTimeout;function fl(){F=0;if(B.length){p({kind:"${M.output}",batch:B});B=[];N=0}}
+function s(k,a){if(W)return;var t=Array.prototype.map.call(a,function(x){try{return typeof x==="string"?x:JSON.stringify(x)}catch(e){return String(x)}}).join(" ")+"\\n";var l=B[B.length-1];if(l&&l[0]===k)l[1]+=t;else B.push([k,t]);N+=t.length;if(N>32768)fl();else if(!F)F=st(fl,30)}
 ["log","info","debug"].forEach(function(m){console[m]=function(){s("out",arguments)}});
 ["warn","error"].forEach(function(m){console[m]=function(){s("err",arguments)}});
 ${dialogs}
 window.addEventListener("error",function(e){if(String(e.message).indexOf("${NEED_INPUT}")>=0){e.preventDefault();return}s("err",[e.message+" (line "+e.lineno+")"])});
 window.addEventListener("unhandledrejection",function(e){var r=e.reason;if(String(r&&r.message||r).indexOf("${NEED_INPUT}")>=0){e.preventDefault();return}s("err",["Unhandled rejection: "+(r&&r.message||r)])});
 ${nav}
-var last=0,q=0;function h(){q=0;var v=Math.ceil(document.documentElement.getBoundingClientRect().height);if(v!==last){last=v;p({k:"h",h:v})}}
+var last=0,q=0;function h(){q=0;var v=Math.ceil(document.documentElement.getBoundingClientRect().height);if(v!==last){last=v;p({kind:"${M.height}",height:v})}}
 function rq(){if(!q)q=requestAnimationFrame(h)}
-window.addEventListener("load",function(){fl();rq();try{new ResizeObserver(rq).observe(document.documentElement)}catch(e){}});})();</script>`;
+window.addEventListener("load",function(){fl();p({kind:"${M.loaded}"});rq();try{new ResizeObserver(rq).observe(document.documentElement)}catch(e){}});})();</script>`;
 }
 
 /**
