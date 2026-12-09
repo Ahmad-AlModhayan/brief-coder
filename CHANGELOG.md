@@ -6,6 +6,9 @@ tags have no `v` prefix, as Obsidian requires.
 
 ## Unreleased
 
+- **Predict.** Each runnable code block has a **Predict** button: type the output you expect, run it, and see a line diff of your guess against what it printed. The command **Predict all in this note** walks every runnable block in order, hides each block's earlier output in the note until you answer, and ends with a score. Nothing is written to the note, and a note's last score is remembered.
+- Predict runs are private: the note's own output panels are untouched, **Stop all running code** stops them, and closing the dialog stops them too. A program that asks for input gets an empty input, so it never waits. A block that can't start (a missing tool, say) doesn't count as a wrong answer.
+- HTML pages compare by their visible text (no title, head, scripts or styles; one line per block, one line per table row), or by the raw HTML if you choose.
 - More file types open by default: text (`txt`, `log`, `rst`, `adoc`, `text`), data (`csv`, `tsv`, `json5`, `ndjson`), config
   (`conf`, `cfg`, `env`, `properties`, `gradle`, `tf`, `hcl`, `sass`), `tex`, `diff`, `patch`, `sol`, `vb`, `erl`, `pas`, `asm`, and
   the types the language table already knew (`pm`, `hh`, `hxx`, `csx`, `psm1`, `gvy`, `sc`, `cljs`, `cljc`, `mli`, `lsp`, `f95`, `f03`, `applescript`).

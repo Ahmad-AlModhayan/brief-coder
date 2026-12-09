@@ -337,6 +337,8 @@ export interface ProcessRunOptions {
 	cwd?: string;
 	/** Identifies the code block, for languages that keep a build cache (see ProcessRecipe.cache). */
 	cacheKey?: string;
+	/** No input box will feed the program: close its stdin at once (a read gets end-of-input). */
+	closeStdin?: boolean;
 	/** Stop was pressed before anything started: nothing gets spawned. */
 	isCancelled?: () => boolean;
 	sink: RunSink;
@@ -442,6 +444,7 @@ export async function startProcessRun(o: ProcessRunOptions): Promise<RunHandle> 
 				/* program exited before reading stdin */
 			});
 			if (stdinText !== undefined) child.stdin?.end(stdinText);
+			else if (o.closeStdin) child.stdin?.end();
 			child.on("error", (e) => {
 				if (settled) return;
 				settled = true;
@@ -499,7 +502,7 @@ export async function startProcessRun(o: ProcessRunOptions): Promise<RunHandle> 
 			stopped = true;
 			if (current) killTree(current);
 		},
-		writeStdin: recipe.sourceViaStdin
+		writeStdin: recipe.sourceViaStdin || o.closeStdin
 			? undefined
 			: (text: string) => {
 					try {

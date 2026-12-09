@@ -46,6 +46,8 @@ export interface LanguageDef {
 	process?: ProcessRecipe;
 	/** Runner that works inside Obsidian itself (desktop and mobile). */
 	inApp?: "js" | "html";
+	/** The run leaves a page (RunSession.html), not just printed text. Predict then offers to compare the raw HTML too. */
+	rendersPage?: boolean;
 	/** Rewrites a snippet into a runnable program (adds boilerplate such as `main`). */
 	prepare?: (code: string) => string;
 }
@@ -192,6 +194,7 @@ export const LANGUAGES: LanguageDef[] = [
 		aliases: ["html", "htm"],
 		extensions: ["html", "htm"],
 		inApp: "html",
+		rendersPage: true,
 	},
 	{
 		id: "shell",
@@ -369,6 +372,11 @@ export function normaliseFenceLanguage(raw: string): string {
 
 export function languageForFence(raw: string): LanguageDef | undefined {
 	return byAlias.get(normaliseFenceLanguage(raw));
+}
+
+/** Whether a block with this fence leaves a page behind when it runs (see LanguageDef.rendersPage). */
+export function rendersPage(fence: string): boolean {
+	return languageForFence(fence)?.rendersPage === true;
 }
 
 export function languageForExtension(ext: string): LanguageDef | undefined {

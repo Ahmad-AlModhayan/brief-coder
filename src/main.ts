@@ -2,6 +2,9 @@ import { App, Editor, FileSystemAdapter, MarkdownView, Modal, Notice, Platform, 
 import { CHANGES_DIR, ChangeIO, Changeset, agentName, parseChangeset } from "./agent/changes";
 import { setLanguage, t } from "./i18n";
 import { LANGUAGES, languageForFence, normaliseFenceLanguage } from "./languages";
+import { PredictRun } from "./predict/compare";
+import { predictRunOf } from "./predict/flow";
+import { ScoreStore, dropScore, moveScore, readScoreStore, scoreOf } from "./predict/walk";
 import { canRun, startRun } from "./run/runner";
 import { RunSession, SessionStore } from "./run/session";
 import { moveNotebook, readTrustStore, revokeNotebook } from "./notebook/trust";
@@ -9,6 +12,7 @@ import { CoderSettings, DEFAULT_SETTINGS, claimsNotebooks, mergeOpenExtensions, 
 import { AgentChangesView, VIEW_TYPE_AGENT } from "./ui/agentView";
 import { CodeView, VIEW_TYPE_CODE } from "./ui/codeView";
 import { livePreviewExtension, refreshEffect } from "./ui/livePreview";
+import { PredictModal } from "./ui/predictModal";
 import { NotebookView, VIEW_TYPE_NOTEBOOK } from "./ui/notebookView";
 import { readingViewProcessor } from "./ui/readingView";
 import { mountRunBar } from "./ui/runBar";
@@ -94,7 +98,7 @@ export default class CoderPlugin extends Plugin {
 		let data = (await this.loadData()) as Partial<CoderSettings> | null;
 		if (!data) data = await this.importOldSettings();
 		const merged = mergeOpenExtensions(data);
-		this.settings = { ...DEFAULT_SETTINGS, ...(data ?? {}), ...merged, commands: { ...(data?.commands ?? {}) }, trustedNotebooks: readTrustStore(data?.trustedNotebooks) };
+		this.settings = { ...DEFAULT_SETTINGS, ...(data ?? {}), ...merged, commands: { ...(data?.commands ?? {}) }, trustedNotebooks: readTrustStore(data?.trustedNotebooks), predictScores: readScoreStore(data?.predictScores) };
 		if (merged.openExtensions !== undefined) await this.saveData(this.settings);
 	}
 
@@ -175,17 +179,23 @@ export default class CoderPlugin extends Plugin {
 		}
 	}
 
-	/** Trust follows a notebook that moves, and ends with one that's deleted. */
+	/** Trust and Predict scores follow a note that moves, and end with one that's deleted. Saved once per event. */
 	private registerNotebookTrustEvents(): void {
-		const update = (next: Record<string, string>) => {
-			if (next === this.settings.trustedNotebooks) return;
-			this.settings.trustedNotebooks = next;
+		const update = (trusted: Record<string, string>, scores: ScoreStore) => {
+			if (trusted === this.settings.trustedNotebooks && scores === this.settings.predictScores) return;
+			this.settings.trustedNotebooks = trusted;
+			this.settings.predictScores = scores;
 			void this.saveSettings();
 		};
-		this.registerEvent(this.app.vault.on("rename", (file, from) => update(moveNotebook(this.settings.trustedNotebooks, from, file.path))));
+		this.registerEvent(
+			this.app.vault.on("rename", (file, from) => {
+				update(moveNotebook(this.settings.trustedNotebooks, from, file.path), moveScore(this.settings.predictScores, from, file.path));
+			}),
+		);
 		this.registerEvent(
 			this.app.vault.on("delete", (file) => {
-				if (file.path in this.settings.trustedNotebooks) update(revokeNotebook(this.settings.trustedNotebooks, file.path));
+				const trusted = file.path in this.settings.trustedNotebooks ? revokeNotebook(this.settings.trustedNotebooks, file.path) : this.settings.trustedNotebooks;
+				update(trusted, dropScore(this.settings.predictScores, file.path));
 			}),
 		);
 	}
@@ -278,6 +288,53 @@ export default class CoderPlugin extends Plugin {
 		await this.run({ session: this.store.get(target.key), lang, code: target.code, cwd: this.blockCwd(target.path), isBlock: true });
 	}
 
+	// ---------- predict ----------
+
+	/**
+	 * Runs a block in a private session for Predict, so the note's own output panel stays as it was.
+	 * There is no input box, so the program's stdin is closed. null: it didn't run (see predictRunOf).
+	 */
+	private runForPredict(target: BlockTarget): Promise<PredictRun | null> {
+		const lang = languageForFence(target.fence);
+		if (!lang || !canRun(lang, this.desktop)) return Promise.resolve(null);
+		return this.store.runPrivate(`predict|${target.key}`, async (session) => {
+			await startRun({ session, lang, code: target.code, cwd: this.blockCwd(target.path), isBlock: true, settings: this.settings, desktop: this.desktop, closeStdin: true });
+			return predictRunOf(session);
+		});
+	}
+
+	/** Predict for one block, or for every runnable block of the note in order. Asks first, like Run all. */
+	async predict(targets: BlockTarget[], all: boolean): Promise<void> {
+		if (!targets.length) return;
+		const path = targets[0].path;
+		if (all) {
+			const code = this.needsConfirm(path) ? targets.map((x) => x.code).join("\n\n────────\n\n") : undefined;
+			const ok = await ask(
+				this.app,
+				t("Predict {n} code blocks in this note?", { n: targets.length }),
+				t("Guess each block's output before it runs. The outputs stay hidden until you answer, and nothing is written to the note."),
+				t("Start"),
+				code,
+			);
+			if (!ok) return;
+		} else {
+			const lang = languageForFence(targets[0].fence);
+			if (!lang || !(await this.confirmRun(lang.name, path, targets[0].code))) return;
+		}
+		new PredictModal(this.app, {
+			targets,
+			all,
+			run: (target) => this.runForPredict(target),
+			lastScore: this.settings.predictScores[path],
+			onFinished: (score) => {
+				this.settings.predictScores[path] = scoreOf(score, Date.now());
+				void this.saveSettings();
+			},
+			conceal: (target, hidden) => this.store.peek(target.key)?.conceal(hidden),
+			onClose: () => this.store.stopPrivate(),
+		}).open();
+	}
+
 	/**
 	 * Builds the bar + output for one code block (reading view or Live Preview). Returns an unmount
 	 * function; the plugin also calls it when it is disabled, so no bar outlives the plugin.
@@ -296,6 +353,7 @@ export default class CoderPlugin extends Plugin {
 			onRun: () => void this.runBlock(target),
 			onStop: () => session.stop(),
 			onClear: () => session.clear(),
+			onPredict: () => void this.predict([target], false),
 			onWarm: () => this.warmUp(),
 		});
 		let mounted = true;
@@ -439,6 +497,13 @@ export default class CoderPlugin extends Plugin {
 		});
 	}
 
+	/** The closed, runnable code blocks of the open note, in order: what Run all and Predict all walk through. */
+	private runnableBlocks(editor: Editor, view: MarkdownView): BlockTarget[] {
+		return this.blocksInEditor(editor, view)
+			.filter((x) => x.block.closed && !parseFenceInfo(x.block.info).noRun && canRun(languageForFence(x.block.lang), this.desktop))
+			.map((x) => x.target);
+	}
+
 	private registerCommands(): void {
 		this.addCommand({
 			id: "run-code-block",
@@ -474,12 +539,22 @@ export default class CoderPlugin extends Plugin {
 			icon: "play-circle",
 			editorCheckCallback: (checking, editor, view) => {
 				if (!(view instanceof MarkdownView)) return false;
-				const runnable = this.blocksInEditor(editor, view).filter((x) => {
-					const lang = languageForFence(x.block.lang);
-					return x.block.closed && !parseFenceInfo(x.block.info).noRun && canRun(lang, this.desktop);
-				});
+				const runnable = this.runnableBlocks(editor, view);
 				if (!runnable.length) return false;
-				if (!checking) void this.runAll(runnable.map((x) => x.target));
+				if (!checking) void this.runAll(runnable);
+				return true;
+			},
+		});
+
+		this.addCommand({
+			id: "predict-all",
+			name: t("Predict all in this note"),
+			icon: "target",
+			editorCheckCallback: (checking, editor, view) => {
+				if (!(view instanceof MarkdownView)) return false;
+				const runnable = this.runnableBlocks(editor, view);
+				if (!runnable.length) return false;
+				if (!checking) void this.predict(runnable, true);
 				return true;
 			},
 		});
@@ -500,7 +575,7 @@ export default class CoderPlugin extends Plugin {
 			id: "stop-all",
 			name: t("Stop all running code"),
 			icon: "square",
-			callback: () => this.store.stopAll(),
+			callback: () => this.store.stopAll(), // also Predict's runs
 		});
 
 		this.addCommand({

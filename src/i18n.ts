@@ -190,6 +190,40 @@ const AR: Record<string, string> = {
 		"تُراجع عن {ok} من {n}. تُرك {skipped} لأنك عدّلتها بعد القبول.",
 	"Settings from Coder Studio were imported. You can remove the old coder-studio plugin.":
 		"استُوردت إعدادات Coder Studio. يمكنك إزالة الإضافة القديمة coder-studio.",
+	// predict
+	Predict: "توقّع",
+	"Predict the output": "توقّع المخرجات",
+	"Predict all in this note": "توقّع كل المخرجات في هذه الملاحظة",
+	"Predict {n} of {total}": "توقّع {n} من {total}",
+	"Predict {n} code blocks in this note?": "توقّع مخرجات {n} كتل شيفرة في هذه الملاحظة؟",
+	"Guess each block's output before it runs. The outputs stay hidden until you answer, and nothing is written to the note.":
+		"خمّن مخرجات كل كتلة قبل تشغيلها. تبقى المخرجات مخفية حتى تجيب، ولا يُكتب شيء في الملاحظة.",
+	Start: "ابدأ",
+	"What will it print?": "ماذا ستطبع؟",
+	"Type the output you expect, line by line": "اكتب المخرجات التي تتوقعها سطرًا سطرًا",
+	"Ignore whitespace differences": "تجاهل فروق المسافات",
+	"Compare the raw HTML source": "قارن مصدر HTML الخام",
+	"Run and compare": "شغّل وقارن",
+	Skip: "تخطَّ",
+	Next: "التالي",
+	"See score": "اعرض النتيجة",
+	Close: "إغلاق",
+	"Running…": "جارٍ التشغيل…",
+	"Couldn't run this block.": "تعذّر تشغيل هذه الكتلة.",
+	"It matches.": "مطابق.",
+	"It doesn't match.": "غير مطابق.",
+	"(no output)": "(لا مخرجات)",
+	"expected, not printed": "متوقَّع ولم يُطبع",
+	"printed, not expected": "طُبع ولم يكن متوقَّعًا",
+	"You left the box empty.": "تركت الخانة فارغة.",
+	"Your score": "نتيجتك",
+	"{correct} of {answered} right ({percent}%)": "{correct} من {answered} صحيحة ({percent}%)",
+	"Nothing was answered.": "لم تُجب عن شيء.",
+	"{n} skipped": "تُخطّيت {n}",
+	"Nothing was written to the note.": "لم يُكتب شيء في الملاحظة.",
+	"Last score for this note: {correct} of {answered} right ({percent}%)":
+		"آخر نتيجة لهذه الملاحظة: {correct} من {answered} صحيحة ({percent}%)",
+	"Last time you skipped every block.": "في المرة السابقة تخطّيت كل الكتل.",
 };
 
 let arabic = false;
