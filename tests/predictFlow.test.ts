@@ -93,6 +93,17 @@ describe("predictRunOf: what a finished session gives Predict", () => {
 		assert.deepEqual(predictRunOf(session("done", { code: 0 }, "", "<p>x</p>")), { text: "", html: "<p>x</p>" });
 	});
 
+	it("JavaScript that runs in the note's page gives what it printed, not the page it ran in", () => {
+		// The page is the HTML block's, before the script changed it; the learner predicts the console.
+		const s = new RunSession("t", 10_000);
+		s.begin("x");
+		s.scriptPage = true;
+		s.setPage(`<ul id="todo"><li>first</li></ul><script>console.log("items:", 2)</script>`);
+		s.write("out", "items: 2\n");
+		s.finish({ code: 0 });
+		assert.deepEqual(predictRunOf(s), { text: "items: 2\n", html: null });
+	});
+
 	it("a program that exited with an error still gives what it printed, because that is its output", () => {
 		const s = session("done", { code: 1 }, "Traceback\n");
 		assert.equal(s.status, "failed");
