@@ -27,6 +27,10 @@ export interface FenceInfo {
 	page?: string;
 	/** `page` or `worker` in the fence overrides the guess about where JavaScript runs. */
 	mode?: "page" | "worker";
+	/** Trace: `call="fun(5)"`, a call run after the block, its value printed (C needs no `main` then). */
+	call?: string;
+	/** Trace: `n="1,10,100"`, values the block runs once each with (see parseNValues). */
+	n?: string;
 }
 
 const OPEN_RE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
@@ -97,6 +101,8 @@ export function parseFenceInfo(info: string): FenceInfo {
 	if (page) result.page = page;
 	if (page !== undefined) result.mode = "page";
 	else if (attrs.has("worker")) result.mode = "worker";
+	if (attrs.get("call")) result.call = attrs.get("call");
+	if (attrs.get("n")) result.n = attrs.get("n");
 	return result;
 }
 

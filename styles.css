@@ -598,6 +598,43 @@ body:not(.is-mobile) .coder-view-output .coder-output {
 	color: var(--text-faint);
 }
 
+/* ---------- Trace: run counts beside a block's lines (always left to right, like the code) ---------- */
+.coder-trace-count,
+.markdown-rendered pre.coder-traced > .coder-trace-gutter {
+	direction: ltr;
+	unicode-bidi: isolate;
+	white-space: pre;
+	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
+	user-select: none;
+	border-inline-end: 1px solid var(--background-modifier-border);
+	padding-inline-end: 0.5em;
+}
+/* Reading view: the counts are a second <code> (so they match the code's font and line height), in a
+   column before it. Lines don't wrap, so each count stays beside its line. */
+.markdown-rendered pre.coder-traced {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	column-gap: 0.75em;
+	direction: ltr;
+}
+.markdown-rendered pre.coder-traced > code {
+	grid-row: 1;
+	grid-column: 2;
+	white-space: pre;
+	overflow-x: auto;
+}
+.markdown-rendered pre.coder-traced > .coder-trace-gutter {
+	grid-column: 1;
+	text-align: right;
+	overflow: visible;
+}
+/* Live Preview: in front of each code line. */
+.coder-trace-count {
+	display: inline-block;
+	margin-inline-end: 0.75em;
+}
+
 /* Hidden parts of the output panel. Last in the file, and doubled, so no display rule above wins. */
 .coder-output.is-hidden.is-hidden,
 .coder-output .is-hidden.is-hidden,
@@ -609,8 +646,12 @@ body:not(.is-mobile) .coder-view-output .coder-output {
 @media print {
 	body .coder-reading,
 	body .coder-lp,
-	body .coder-lp.coder-block {
+	body .coder-lp.coder-block,
+	body .coder-trace-gutter {
 		display: none;
+	}
+	body .markdown-rendered pre.coder-traced {
+		display: block;
 	}
 	.coder-has-bar > pre {
 		margin-bottom: var(--p-spacing, 1em);

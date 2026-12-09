@@ -262,6 +262,14 @@ const AR: Record<string, string> = {
 	"Last score for this note: {correct} of {answered} right ({percent}%)":
 		"آخر نتيجة لهذه الملاحظة: {correct} من {answered} صحيحة ({percent}%)",
 	"Last time you skipped every block.": "في المرة السابقة تخطّيت كل الكتل.",
+	// trace
+	Trace: "تتبّع",
+	"Count how many times each line runs": "عُدّ مرات تنفيذ كل سطر",
+	'n= takes up to 8 whole numbers, such as n="1,10,100".': 'يقبل n= حتى 8 أعداد صحيحة، مثل n="1,10,100".',
+	"In C, call= and n= are for blocks without their own main.": "في C، الخياران call= و n= للكتل التي ليس فيها main خاصة بها.",
+	"Trace for C needs gcov (it comes with gcc) or llvm-cov (with clang).": "التتبّع في C يحتاج gcov (يأتي مع gcc) أو llvm-cov (مع clang).",
+	"Each line's run count is in the block's gutter.": "عدد مرات تنفيذ كل سطر في هامش الكتلة.",
+	"No line counts came back: the program ended before they were saved.": "لم تصل أعداد الأسطر: انتهى البرنامج قبل حفظها.",
 };
 
 let arabic = false;

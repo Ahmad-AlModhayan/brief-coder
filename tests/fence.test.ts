@@ -73,6 +73,15 @@ describe("parseFenceInfo", () => {
 		assert.deepEqual(parseFenceInfo("{.rust no-run}"), { lang: "rust", title: undefined, noRun: true });
 		assert.deepEqual(parseFenceInfo(""), { lang: "", title: undefined, noRun: false });
 	});
+
+	it("reads Trace's n= and call=", () => {
+		const info = parseFenceInfo('c call="sum_to(n)" n="1,10,100"');
+		assert.equal(info.call, "sum_to(n)");
+		assert.equal(info.n, "1,10,100");
+		assert.equal(parseFenceInfo("python n=5").n, "5");
+		assert.equal(parseFenceInfo(`js call='greet("Ann")'`).call, 'greet("Ann")');
+		assert.equal(parseFenceInfo("python").call, undefined);
+	});
 });
 
 describe("block identity", () => {

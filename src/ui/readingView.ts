@@ -66,10 +66,15 @@ export function readingViewProcessor(plugin: CoderPlugin) {
 			pre.after(wrapper);
 			host.addClass("coder-has-bar");
 			if (s.hideNativeCopy) host.addClass("coder-hide-copy");
-			const unmount = plugin.mountBlock(wrapper, { key, path: ctx.sourcePath, fence, info: src?.info ?? fence, code: text }, () => {
-				wrapper.remove();
-				host.removeClass("coder-has-bar", "coder-hide-copy");
-			});
+			const unmount = plugin.mountBlock(
+				wrapper,
+				{ key, path: ctx.sourcePath, fence, info: src?.info ?? fence, code: text },
+				() => {
+					wrapper.remove();
+					host.removeClass("coder-has-bar", "coder-hide-copy");
+				},
+				pre,
+			);
 			ctx.addChild(new BarChild(wrapper, unmount));
 		});
 	};
