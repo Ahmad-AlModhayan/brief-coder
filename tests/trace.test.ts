@@ -32,7 +32,7 @@ describe("call= and Ask before running", () => {
 	});
 
 	it("refuses anything that could hide more code", () => {
-		const bad = ["f(1); system(\"rm -rf ~\")", "f(1)\nevil()", "f(g(1))", "f(1) || evil()", "{ evil(); }", "x = 1", "f(1);", "__import__('os').system('x')", "f(1)//"];
+		const bad = ["f(1); system(\"rm -rf ~\")", "f(1)\nevil()", "f(g(1))", "f(1) || evil()", "{ evil(); }", "x = 1", "f(1);", "__import__('os').system('x')", "f(1)//", "f(\n1)", "f(1,\r\n2)"];
 		for (const b of bad) assert.ok(!validCall(b), b);
 	});
 
@@ -74,6 +74,7 @@ describe("cTraceSource", () => {
 		assert.ok(src.startsWith(`${code}\n#line 1 "brief-coder-trace.c"\n`), src);
 		assert.match(src, /int main\(void\) \{/);
 		assert.match(src, /_Generic\(\(sq\(5\)\)/);
+		assert.match(src, /default: bc_p\)/); // a pointer prints as an address, not through a long long (an error in gcc 14)
 		assert.match(src, /\(sq\(5\)\);/);
 		assert.doesNotMatch(src, /int n =/);
 	});
@@ -253,6 +254,12 @@ describe("Trace runs", () => {
 		const s = await trace("javascript", "function sq(x) {\n  return x * x;\n}", [null], "sq(7)");
 		assert.equal(s.buffer.toString().trim().split("\n")[0], "49");
 		assert.deepEqual(s.trace?.columns[0].counts, { 1: 1, 2: 1 });
+	});
+
+	it("JavaScript: call= may use a variable named r", async (t) => {
+		if (!(await has("javascript"))) return t.skip("Node isn't installed");
+		const s = await trace("javascript", "const r = 6;\nfunction sq(x) {\n  return x * x;\n}", [null], "sq(r)");
+		assert.equal(s.buffer.toString().trim().split("\n")[0], "36");
 	});
 
 	it("C: nested loops match a hand count; call= runs a fragment without main", async (t) => {

@@ -33,7 +33,7 @@ export function parseNValues(raw: string | undefined): Array<number | null> | nu
  * strings): `fun(5)`, `sum_to(n)`, `greet("Ann", 2)`. Nothing that could hide a second statement.
  */
 export function validCall(call: string): boolean {
-	return /^[A-Za-z_]\w*\(\s*[-\w\s,."']*\)$/.test(call.trim());
+	return /^[A-Za-z_]\w*\([ \t]*[-\w \t,."']*\)$/.test(call.trim()); // one line: spaces and tabs, never a newline
 }
 
 /** What "Ask before running" shows for a Trace: the block, then the call and the n values that run with it. */
@@ -91,7 +91,7 @@ sys.exit(_rc)
 
 /** JavaScript (Node): turns on V8's precise coverage, runs the block as Node runs a file, and saves the coverage on exit. */
 export function jsDriver(code: string, n: number | null, call?: string): string {
-	const src = call ? `${code}\n;{ const r = (${call}); if (r !== undefined) console.log(r); }\n` : code;
+	const src = call ? `${code}\n;{ const __bc_r = (${call}); if (__bc_r !== undefined) console.log(__bc_r); }\n` : code;
 	return `const fs = require("fs"), path = require("path"), inspector = require("inspector");
 const file = path.join(__dirname, "main.js");
 fs.writeFileSync(file, ${JSON.stringify(src)});
@@ -111,13 +111,14 @@ require("module").runMain(file);
 /** Where the wrapper's own lines are counted, so they never land on the block's line numbers. */
 const WRAPPER = '#line 1 "brief-coder-trace.c"';
 
-/** Prints a call's value by its type (C11 _Generic); a pointer other than a string prints as a number. */
+/** Prints a call's value by its type (C11 _Generic); a pointer other than a string prints as an address. */
 const SHOW = `#include <stdio.h>
 static void bc_i(long long v) { printf("%lld\\n", v); }
 static void bc_u(unsigned long long v) { printf("%llu\\n", v); }
 static void bc_f(double v) { printf("%g\\n", v); }
 static void bc_c(char v) { printf("'%c'\\n", v); }
-static void bc_s(const char *v) { printf("%s\\n", v ? v : "(null)"); }`;
+static void bc_s(const char *v) { printf("%s\\n", v ? v : "(null)"); }
+static void bc_p(const void *v) { printf("%p\\n", v); }`;
 
 /**
  * C, compiled by gcc/clang from main.c with --coverage. A block with its own `main` runs as written.
@@ -137,7 +138,7 @@ export function cTraceSource(code: string, call?: string, n: number | null = nul
 		const isVoid = !!name && new RegExp(`(?:^|[;}\\s])void\\s+${name}\\s*\\(`).test(codeOnly(code));
 		const show = isVoid
 			? `${call};`
-			: `_Generic((${call}), char *: bc_s, const char *: bc_s, float: bc_f, double: bc_f, long double: bc_f, char: bc_c, unsigned: bc_u, unsigned long: bc_u, unsigned long long: bc_u, default: bc_i)(${call});`;
+			: `_Generic((${call}), char *: bc_s, const char *: bc_s, float: bc_f, double: bc_f, long double: bc_f, char: bc_c, _Bool: bc_i, signed char: bc_i, short: bc_i, int: bc_i, long: bc_i, long long: bc_i, unsigned char: bc_u, unsigned short: bc_u, unsigned: bc_u, unsigned long: bc_u, unsigned long long: bc_u, default: bc_p)(${call});`;
 		return `${code}\n${WRAPPER}\n${SHOW}\nint main(void) {\n${nDecl}${show}\nreturn 0;\n}\n`;
 	}
 	const head = (l: string) => /^\s*#/.test(l);
